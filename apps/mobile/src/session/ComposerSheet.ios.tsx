@@ -223,6 +223,7 @@ export function ComposerSheet({
                   ...editModeModifiers,
                   containerRelativeFrame({ axes: 'horizontal' }),
                   scrollContentBackground("hidden"),
+                  scrollDismissesKeyboard("interactively"),
                   ...(aboveContent ? [padding({ top: -12 })] : []),
                   ...((nativeContentModifiers ?? []) as never[]),
                 ]}>
