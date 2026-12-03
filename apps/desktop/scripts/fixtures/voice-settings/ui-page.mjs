@@ -12,6 +12,7 @@ export default {
       'const empty = {}; export const EMPTY_LIGHT_STATE = empty; export const makerChatStore = { subscribeLight: () => () => {}, getLightSnapshot: () => empty };',
   },
   cases: {
+    'guided-realtime': { about: 'Each Gateway model uses its own default voice and optional speed', data: { realtime: true, guidedRealtime: true } },
     'realtime-my-voices': { about: 'Model-specific presets and refreshed private voices survive a failed refresh', data: { realtime: true, qwenRealtime: true }, viewport: { width: 320, height: 900 } },
     'realtime-without-tts': { about: 'A realtime call needs no TTS model; its empty state belongs to message read-aloud', data: { realtime: true, empty: true, noPreference: true }, viewport: { width: 320, height: 740 } },
     realtime: { about: 'Choose native realtime, save its voice, then return to TTS without altering the TTS preference', data: { realtime: true }, viewport: { width: 320, height: 900 } },
@@ -209,6 +210,35 @@ export default {
     }
   },
   async check(page, ui) {
+    if (ui.data.guidedRealtime) {
+      const callMode = page.getByRole('combobox', { name: await ui.t('bots.voiceMode.realtime.callMode') });
+      const picker = page.getByRole('button', { name: await ui.t('bots.voiceMode.realtime.callVoice'), exact: true });
+      const slider = page.getByRole('slider', { name: await ui.t('bots.voiceMode.speed') });
+      await callMode.click();
+      await page.getByRole('option', { name: /^Cindy Realtime Beta ·/ }).click();
+      await page.waitForFunction(() => window.__uiPage.ctx.data.savedRealtime?.voice === 'Cherry');
+      assert.equal(await slider.getAttribute('aria-valuemin'), '0.5');
+      assert.equal(await slider.getAttribute('aria-valuemax'), '2');
+      await slider.focus();
+      await page.keyboard.press('End');
+      await page.waitForFunction(() => window.__uiPage.ctx.data.savedRealtime?.speed === 2);
+      await picker.click();
+      const voiceMenu = page.getByRole('dialog', { name: await ui.t('bots.voiceMode.realtime.callVoice') });
+      const cherryPreview = voiceMenu.getByRole('button', { name: await ui.t('bots.voiceMode.previewVoice', { voice: 'Cherry' }), exact: true });
+      await cherryPreview.click();
+      await page.waitForFunction(() => window.__uiPage.ctx.data.previewRequests.some(r => r.voice === 'Cherry' && r.speed === 2));
+      await page.keyboard.press('Escape');
+      await ui.capture('beta-speed');
+      await callMode.click();
+      await page.getByRole('option', { name: /^Cindy Realtime Beta Pro ·/ }).click();
+      await page.waitForFunction(() => window.__uiPage.ctx.data.savedRealtime?.voice === 'Serena');
+      assert.equal(await slider.count(), 0);
+      await picker.click();
+      await page.getByRole('button', { name: 'Serena Alt', exact: true }).waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Cherry', exact: true }).count(), 0);
+      await ui.capture('beta-pro-voices');
+      return;
+    }
     if (ui.data.qwenRealtime) {
       const callMode = page.getByRole('combobox', { name: await ui.t('bots.voiceMode.realtime.callMode') });
       await callMode.click();

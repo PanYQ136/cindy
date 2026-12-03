@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { CompanionCallDialogue } from './dialogue.js';
-import { normalizeRealtimeVoiceSelection } from '../../shared/realtimeVoice.js';
+import { applyRealtimeVoiceGuide, normalizeRealtimeVoiceSelection } from '../../shared/realtimeVoice.js';
 import { loadSpeechVoices } from './voices.js';
 import { realtimeCustomVoiceConnection, realtimeModels, resolveRealtimeConnection } from './realtimeModels.js';
 import { updateRealtimeVoicePreference } from './preferences.js';
@@ -187,6 +187,7 @@ export function registerVoiceConversationIpc(deps: {
         getVoiceInputSettings: () => deps.getSettings(),
       }),
     realtimeConnection: selection => resolveRealtimeConnection(catalogDeps(), selection),
+    refreshRealtimeGuides: async () => (await import('../model-access/index.js')).refreshXdGatewayModels(),
     ...deps,
     log,
     owner: () => (isAppSessionBoundaryPending() ? 'changing-account' : activeOwnerScopeKey()),
@@ -217,10 +218,11 @@ export function registerVoiceConversationIpc(deps: {
     readPreference: (botId) => companionVoicePreference(deps.getSettings(), botId),
     writeRealtimePreference: (botId, selection) =>
       preferenceBot(botId, (verifiedBotId) => {
-        if (selection) resolveRealtimeConnection(catalogDeps(), selection);
+        const guide = selection && resolveRealtimeConnection(catalogDeps(), selection).realtimeVoice;
+        const next = selection && applyRealtimeVoiceGuide(selection, guide ?? undefined);
         return companionVoicePreference(
           deps.updateSettings(
-            updateRealtimeVoicePreference(deps.getSettings(), verifiedBotId, selection),
+            updateRealtimeVoicePreference(deps.getSettings(), verifiedBotId, next),
           ),
           verifiedBotId,
         );
@@ -363,9 +365,10 @@ export function registerVoiceConversationIpc(deps: {
   handle('set-realtime-preference', (_event, raw, value) => preferenceBot(raw, botId => {
     const selection = value === null ? null : normalizeRealtimeVoiceSelection(value);
     if (selection === undefined) throwIpcError('INVALID_PARAMS', 'Invalid realtime selection');
-    if (selection) resolveRealtimeConnection(catalogDeps(), selection);
+    const guide = selection && resolveRealtimeConnection(catalogDeps(), selection).realtimeVoice;
+    const next = selection && applyRealtimeVoiceGuide(selection, guide ?? undefined);
     return companionVoicePreference(deps.updateSettings(
-      updateRealtimeVoicePreference(deps.getSettings(), botId, selection),
+      updateRealtimeVoicePreference(deps.getSettings(), botId, next),
     ), botId);
   }));
   handle('realtime-question', (event, id, pending) => {

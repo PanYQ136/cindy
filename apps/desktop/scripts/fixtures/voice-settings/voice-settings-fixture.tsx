@@ -2,7 +2,7 @@ import { mountPage, forbid } from '../../ui-page/harness';
 import { CompanionVoiceSettings } from '../../../src/renderer/features/bots/voice/CompanionVoiceSettings';
 import { alibabaSystemVoices } from '../../../src/shared/alibabaSpeechVoices';
 import { gatewayReferenceSpeechVoices } from '../../../src/shared/speechVoices';
-import type { RealtimeVoiceSelection } from '../../../src/shared/realtimeVoice';
+import type { RealtimeVoiceModel, RealtimeVoiceSelection } from '../../../src/shared/realtimeVoice';
 import type {
   SpeechProtocol,
   SpeechModelSelection,
@@ -15,6 +15,24 @@ import type {
 if (!crypto.randomUUID) {
   let sequence = 0;
   crypto.randomUUID = () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, '0')}`;
+}
+
+function guidedGatewayModels(): RealtimeVoiceModel[] {
+  return [
+    { id: 'cindy/realtime-beta', name: 'Cindy Realtime Beta', voice: 'Cherry',
+      speed: { min: 0.5, max: 2, default: 1 } },
+    { id: 'cindy/realtime-beta-pro', name: 'Cindy Realtime Beta Pro', voice: 'Serena' },
+  ].map(({ id, name, voice, speed }) => {
+    const voices = [{ id: `${voice}Alt`, name: `${voice} Alt` }, { id: voice, name: voice }];
+    return {
+      id, name, providerId: 'xd', providerName: 'Cindy AI', protocol: 'openai-realtime', protocolLocked: true,
+      systemVoices: voices,
+      realtimeVoice: {
+        voices, defaultVoice: voice, ...(speed ? { speed } : {}),
+        tools: { supported: true }, inputTranscription: { supported: false },
+      },
+    };
+  });
 }
 
 mountPage({
@@ -60,7 +78,7 @@ mountPage({
       maker: { refreshBuiltinProviderModels: async () => {} },
       voiceConversation: {
         ...(ctx.data.realtime ? {
-          realtimeModels: async () => ctx.data.qwenRealtime ? [{
+          realtimeModels: async () => ctx.data.guidedRealtime ? guidedGatewayModels() : ctx.data.qwenRealtime ? [{
             id: 'qwen-audio-3.1-realtime-plus', name: 'Qwen 3.1 Plus', providerId: 'bailian', providerName: 'Bailian',
             agent: 'codex' as const, protocol: 'qwen-audio-realtime' as const, protocolLocked: true, hasCustomVoiceCatalog: true,
           }] : [{ id: 'gpt-realtime-2', name: 'gpt-realtime-2', providerId: 'openai-api', providerName: 'OpenAI API', agent: 'codex' as const, protocol: 'openai-realtime' as const, protocolLocked: true }],

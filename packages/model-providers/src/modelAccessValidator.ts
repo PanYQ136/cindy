@@ -27,6 +27,7 @@ import {
   MODEL_NATIVE_APIS,
   MODEL_REGISTRY_STATUSES,
   type ListModelsResponse,
+  type RealtimeVoiceGuide,
   type ModelAccessParseResult,
   type ModelAccessV2Agent,
   type ModelAgent,
@@ -801,6 +802,40 @@ function sanitizeModelEntryAgents(
   return sanitized;
 }
 
+/** Optional V5 metadata is discarded on its own when invalid. */
+function parseRealtimeVoiceGuide(value: unknown): RealtimeVoiceGuide | undefined {
+  if (!isPlainObject(value) || !Array.isArray(value.voices) || !value.voices.length ||
+      value.voices.length > 256 || !isPlainObject(value.tools) ||
+      typeof value.tools.supported !== "boolean" || !isPlainObject(value.inputTranscription) ||
+      typeof value.inputTranscription.supported !== "boolean") return;
+  const voices: RealtimeVoiceGuide["voices"] = [];
+  const ids = new Set<string>();
+  const label = (v: unknown): v is string => typeof v === "string" && v.length <= 128 && !!v.trim();
+  for (const voice of value.voices) {
+    if (!isPlainObject(voice) || !label(voice.id) || voice.id !== voice.id.trim() ||
+        /[\u0000-\u001f\u007f/\\]/.test(voice.id) || ids.has(voice.id) || !label(voice.name)) return;
+    const { id, name, language, gender } = voice;
+    ids.add(id);
+    voices.push({ id, name, ...(label(language) ? { language } : {}), ...(label(gender) ? { gender } : {}) });
+  }
+  const { defaultVoice, speed } = value;
+  if (typeof defaultVoice !== "string" || !ids.has(defaultVoice)) return;
+  let parsedSpeed: RealtimeVoiceGuide["speed"];
+  if (speed !== undefined) {
+    if (!isPlainObject(speed)) return;
+    const { min, max, default: defaultSpeed } = speed;
+    if (typeof min !== "number" || typeof max !== "number" || typeof defaultSpeed !== "number" ||
+        !Number.isFinite(min) || !Number.isFinite(max) || !Number.isFinite(defaultSpeed) ||
+        min <= 0 || max < min || defaultSpeed < min || defaultSpeed > max) return;
+    parsedSpeed = { min, max, default: defaultSpeed };
+  }
+  return {
+    voices, defaultVoice, ...(parsedSpeed ? { speed: parsedSpeed } : {}),
+    tools: { supported: value.tools.supported },
+    inputTranscription: { supported: value.inputTranscription.supported },
+  };
+}
+
 export function parseListModelsResponse(
   value: unknown,
 ): ModelAccessParseResult<ListModelsResponse> {
@@ -843,7 +878,8 @@ export function parseListModelsResponse(
           `response.models[${index}].availability must be available or requires_payment`,
         );
       }
-      const { availability, displayPricing: rawDisplayPricing, silentSwitch, ...legacyShape } = raw;
+      const { availability, displayPricing: rawDisplayPricing, silentSwitch, realtimeVoice: rawVoice, ...legacyShape } = raw;
+      const realtimeVoice = raw.mode === "realtime" ? parseRealtimeVoiceGuide(rawVoice) : undefined;
       // Optional presentation data evolves independently of model availability.
       // An unsupported quote must not reject the catalog or retain an older quote.
       const displayPricing = parseModelDisplayPricing(rawDisplayPricing);
@@ -868,6 +904,7 @@ export function parseListModelsResponse(
         Array.isArray(entry.agents) && entry.agents.length === 1;
       models.push({
         ...entry, availability,
+        ...(realtimeVoice ? { realtimeVoice } : {}),
         ...(displayPricing ? { displayPricing } : {}),
         ...(canSwitch ? { silentSwitch: true } : {}),
       });

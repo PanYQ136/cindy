@@ -531,3 +531,11 @@ describe('Cindy AI silent switching through the production catalog parser', () =
     expect(await resolveSilentGatewaySwitchTarget(entry, 'pi', ['codex', 'pi'], async () => true)).toBeUndefined();
   });
 });
+
+// Desktop V5 unit contract: opting in must negotiate guides without changing older callers.
+it('requests realtime guides alongside the existing desktop capabilities', () => {
+  const request = buildModelsSyncRequest('https://fixtures.test', true, true);
+  expect(request.options.headers['X-Cindy-Model-Capabilities'].split(',')).toEqual(
+    expect.arrayContaining(['realtime', 'realtime_guides', 'display_pricing', 'silent_switch']),
+  );
+});

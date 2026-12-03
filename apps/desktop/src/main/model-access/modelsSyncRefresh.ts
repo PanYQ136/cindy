@@ -89,7 +89,11 @@ export function withModelsSyncOverallDeadline<T>(
   });
 }
 
-export function buildModelsSyncRequest(baseUrl: string | (() => string), canSwitchAutoEngines = false): {
+export function buildModelsSyncRequest(
+  baseUrl: string | (() => string),
+  canSwitchAutoEngines = false,
+  realtimeGuides = false,
+): {
   path: typeof XD_MODELS_SYNC_PATH;
   options: { baseUrl: string | (() => string); timeoutMs: number; cache: 'no-store'; headers: Record<string, string> };
 } {
@@ -104,6 +108,7 @@ export function buildModelsSyncRequest(baseUrl: string | (() => string), canSwit
       // prove support (audio_speech, evaluation, realtime, rerank each opt in here).
       headers: {
         'X-Cindy-Model-Capabilities': 'audio_speech,display_pricing,evaluation,realtime,rerank' +
+          (realtimeGuides ? ',realtime_guides' : '') +
           (canSwitchAutoEngines ? ',silent_switch' : ''),
       },
       // 模型权限随订阅权益变化，强制刷新不能命中 Electron HTTP cache。

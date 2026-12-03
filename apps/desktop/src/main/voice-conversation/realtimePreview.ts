@@ -1,9 +1,9 @@
-import { RealtimeProtocolAdapter } from './realtimeProtocol.js';
+import { REALTIME_GUIDE_OUTDATED, RealtimeGuideOutdatedError, RealtimeProtocolAdapter } from './realtimeProtocol.js';
 import type WebSocket from 'ws';
 import type { RealtimeConnection } from './realtimeModels.js';
 import { connectRealtimeSocket } from './realtimeSocket.js';
 import { SpeechError } from './speechError.js';
-import { DEFAULT_OPENAI_REALTIME_SPEED } from '../../shared/realtimeVoice.js';
+import { applyRealtimeVoiceGuide, DEFAULT_OPENAI_REALTIME_SPEED } from '../../shared/realtimeVoice.js';
 
 const SAMPLE_RATE = 24_000;
 const MAX_BYTES = SAMPLE_RATE * 2 * 60;
@@ -28,11 +28,15 @@ export class RealtimeVoicePreview {
     let requested = false;
     let ended = false;
     let retriedWithoutSpeed = false;
-    const requestedSpeed =
-      this.binding.protocol === 'openai-realtime' ? (speed ?? DEFAULT_OPENAI_REALTIME_SPEED) : undefined;
+    const guide = this.binding.realtimeVoice;
+    const selected = applyRealtimeVoiceGuide({ voice, ...(speed !== undefined ? { speed } : {}) }, guide);
+    voice = selected.voice;
+    const requestedSpeed = guide
+      ? selected.speed ?? guide.speed?.default
+      : this.binding.protocol === 'openai-realtime' ? (speed ?? DEFAULT_OPENAI_REALTIME_SPEED) : undefined;
     const stream = new ReadableStream<ArrayBuffer>({
       start: (controller) => {
-        const finish = (error?: SpeechError) => {
+        const finish = (error?: Error) => {
           if (ended) return;
           ended = true;
           if (error) controller.error(error);
@@ -52,6 +56,7 @@ export class RealtimeVoicePreview {
                 kind: 'preview',
                 model: this.model,
                 voice,
+                ...(guide && { realtimeVoice: guide }),
                 ...(requestedSpeed !== undefined ? { speed: requestedSpeed } : {}),
               }),
             );
@@ -98,6 +103,10 @@ export class RealtimeVoicePreview {
                   : new SpeechError('request'),
               );
             } else if (event.type === 'error') {
+              if (event.error?.code === REALTIME_GUIDE_OUTDATED && guide) {
+                finish(new RealtimeGuideOutdatedError());
+                return;
+              }
               if (
                 !requested &&
                 requestedSpeed !== undefined &&
@@ -106,7 +115,7 @@ export class RealtimeVoicePreview {
                   String(event.error?.param ?? '').includes('speed'))
               ) {
                 retriedWithoutSpeed = true;
-                send(adapter.start({ kind: 'preview', model: this.model, voice }));
+                send(adapter.start({ kind: 'preview', model: this.model, voice, realtimeVoice: guide }));
                 return;
               }
               finish(new SpeechError('request'));

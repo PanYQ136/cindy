@@ -19,6 +19,7 @@ afterEach(async () => {
 async function fixture(
   protocol: 'qwen-audio-realtime' | 'openai-realtime' | 'glm-realtime' = 'qwen-audio-realtime',
   rejectStatus?: number,
+  rejectGuideUpdate?: (count: number) => boolean,
 ) {
   const server = new WebSocketServer({
     host: '127.0.0.1',
@@ -32,6 +33,7 @@ async function fixture(
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('listener');
   const received: any[] = [];
+  let guideUpdates = 0;
   let peer!: WebSocket;
   const dialogue = {
     start: vi.fn(async () => {}),
@@ -47,7 +49,12 @@ async function fixture(
     socket.on('message', (bytes) => {
       const e = JSON.parse(bytes.toString());
       received.push(e);
-      if (e.type === 'session.update') socket.send(JSON.stringify({ type: 'session.updated', session: e.session }));
+      if (e.type === 'session.update') {
+        const event = rejectGuideUpdate?.(++guideUpdates)
+          ? { type: 'error', error: { type: 'invalid_request_error', code: 'realtime_guide_outdated' } }
+          : { type: 'session.updated', session: e.session };
+        socket.send(JSON.stringify(event));
+      }
     });
   });
   const deps = {
@@ -62,6 +69,7 @@ async function fixture(
       url: `ws://127.0.0.1:${address.port}`,
       headers: {},
     }),
+    refreshRealtimeGuides: vi.fn(async () => {}),
     createProvider: vi.fn(async (): Promise<never> => {
       throw new Error('ASR must not start');
     }),
@@ -429,6 +437,7 @@ it('aborts realtime reconnect if connection config changes and falls back to err
   await once(server, 'listening');
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('listener');
+  let guideUpdates = 0;
   let peer!: WebSocket;
   let rejectAll = false;
   server.on('connection', (socket) => {
@@ -985,4 +994,101 @@ it('suspends and resumes local realtime calls for dictation while preserving pri
     expect.objectContaining({ event: expect.objectContaining({ type: 'dictation-suspended' }) }),
   );
   await f.service.end('remote:phone-1');
+});
+
+// Loopback integration: an invalid_request_error with the guide code must bypass the
+// speed retry, refresh once, and use the new guide on a newly opened connection.
+it.each([false, true])('refreshes/re-dials at most once for a stale guide (retry also rejected: %s)', async repeated => {
+  const f = await fixture('openai-realtime', undefined, attempt => repeated || attempt === 1);
+  const connection = f.deps.realtimeConnection();
+  const oldGuide = {
+    voices: [{ id: 'Cherry', name: 'Cherry' }],
+    defaultVoice: 'Cherry',
+    speed: { min: 0.5, max: 2, default: 1 },
+    tools: { supported: true },
+    inputTranscription: { supported: false },
+  };
+  let guide: RealtimeConnection['realtimeVoice'] = oldGuide;
+  f.deps.realtimeConnection = () => ({ ...connection, realtimeVoice: guide });
+  f.deps.refreshRealtimeGuides.mockImplementation(async () => {
+    guide = {
+      voices: [{ id: 'Ethan', name: 'Ethan' }],
+      defaultVoice: 'Ethan',
+      tools: { supported: false },
+      inputTranscription: { supported: false },
+    };
+  });
+  const start = f.service.start(1, {
+    ...f.selection, providerId: 'xd', agent: undefined, modelId: 'cindy/realtime-beta', voice: 'Cherry', speed: 2,
+  });
+  if (repeated) await expect(start).rejects.toThrow('realtime_guide_outdated');
+  else await expect(start).resolves.toEqual({ callId: f.selection.callId });
+  expect(f.deps.refreshRealtimeGuides).toHaveBeenCalledOnce();
+  const updates = f.received.filter(e => e.type === 'session.update');
+  expect(updates).toHaveLength(2);
+  expect(updates[0].session.audio.output).toMatchObject({ voice: 'Cherry', speed: 2 });
+  expect(updates[0].session.tools[0].name).toBe('handoff_task');
+  expect(updates[0].session.audio.input).not.toHaveProperty('transcription');
+  expect(updates[1].session.audio.output.voice).toBe('Ethan');
+  expect(updates[1].session.audio.output).not.toHaveProperty('speed');
+  expect(updates[1].session).not.toHaveProperty('tools');
+});
+
+// Loopback integration: a negotiated rejection after the call is active uses the
+// same one-retry budget as initial setup and signals a terminal connection error.
+it('refreshes an active call once, with the same call ID, and surfaces a second rejection', async () => {
+  const f = await fixture('openai-realtime');
+  const connection = f.deps.realtimeConnection();
+  f.deps.realtimeConnection = () => ({
+    ...connection,
+    realtimeVoice: {
+      voices: [{ id: 'Cherry', name: 'Cherry' }], defaultVoice: 'Cherry',
+      tools: { supported: true }, inputTranscription: { supported: false },
+    },
+  });
+  const selection = { ...f.selection, providerId: 'xd', agent: undefined, modelId: 'cindy/realtime-beta-pro' };
+  await f.service.start(1, selection);
+  const reconnected = Promise.withResolvers<void>();
+  const terminal = Promise.withResolvers<void>();
+  f.deps.emit.mockImplementation((_sender, message) => {
+    expect(message.callId).toBe(selection.callId);
+    if (message.event.type === 'realtime-reconnected') reconnected.resolve();
+    if (message.event.type === 'error') terminal.resolve();
+  });
+  const failure = { type: 'error', error: { code: 'realtime_guide_outdated' } };
+  f.send(failure);
+  await reconnected.promise;
+  f.send(failure);
+  await terminal.promise;
+  expect(f.deps.refreshRealtimeGuides).toHaveBeenCalledOnce();
+  expect(f.received.filter(e => e.type === 'session.update')).toHaveLength(2);
+  expect(f.received[1].session.audio.output).toMatchObject({ voice: 'Cherry' });
+  expect(f.received[1].session.audio.output).not.toHaveProperty('speed');
+});
+
+// Loopback integration: an audition rejected before audio gets the refreshed
+// route once, while retaining its playback-only lease and avoiding microphone/ASR.
+it('previews the refreshed native voice without inheriting an unsupported speed', async () => {
+  const f = await fixture('openai-realtime', undefined, attempt => attempt === 1);
+  const connection = f.deps.realtimeConnection();
+  let voice = 'Cherry';
+  f.deps.realtimeConnection = () => ({
+    ...connection, realtimeVoice: {
+      voices: [{ id: voice, name: voice }], defaultVoice: voice,
+      tools: { supported: true }, inputTranscription: { supported: false },
+    },
+  });
+  f.deps.refreshRealtimeGuides.mockImplementation(async () => { voice = 'Serena'; });
+  const started = f.service.startPreview(1, {
+    ...f.selection, providerId: 'xd', agent: undefined, modelId: 'cindy/realtime-beta-pro',
+    previewId: 'guided-preview', text: 'Preview', voice: 'Cherry', speed: 1.2,
+  });
+  await vi.waitFor(() => expect(f.received.at(-1)?.type).toBe('response.create'));
+  f.send({ type: 'response.output_audio.delta', delta: 'AQI=' });
+  await expect(started).resolves.toEqual({ sampleRate: 24000 });
+  const updates = f.received.filter(e => e.type === 'session.update');
+  expect(updates.map(e => e.session.audio.output.voice)).toEqual(['Cherry', 'Serena']);
+  expect(updates[1].session.audio.output).not.toHaveProperty('speed');
+  expect(f.deps.refreshRealtimeGuides).toHaveBeenCalledOnce();
+  expect(f.deps.createProvider).not.toHaveBeenCalled();
 });

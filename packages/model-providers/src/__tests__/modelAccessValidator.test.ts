@@ -1268,3 +1268,27 @@ describe('V6 interface contract', () => {
     expect(parseModelRegistry({ ...value, recommendedAgents: null } as unknown as ModelRegistry).ok).toBe(false);
   });
 });
+
+// V5 wire unit contract: optional guide metadata cannot invalidate the account catalog.
+it('keeps negotiated realtime guides and ignores an invalid guide without rejecting the V5 list', () => {
+  const realtimeVoice = {
+    voices: [{ id: 'Cherry', name: 'Cherry', gender: 'female' }, { id: 'Ethan', name: 'Ethan', language: 'zh' }],
+    defaultVoice: 'Ethan',
+    speed: { min: 0.5, max: 2, default: 1 },
+    tools: { supported: true },
+    inputTranscription: { supported: false },
+  };
+  const beta = { id: 'cindy/realtime-beta', name: 'Cindy Realtime Beta', mode: 'realtime',
+    currency: 'CNY', agents: [], availability: 'available', modalities: { input: ['audio'], output: ['audio'] } };
+  const { speed: _speed, ...withoutSpeed } = realtimeVoice;
+  const result = parseListModelsResponse({
+    schemaVersion: 5, accountTier: 'not_applicable', models: [
+      { ...beta, realtimeVoice },
+      { ...beta, id: 'cindy/realtime-beta-pro', realtimeVoice: withoutSpeed },
+      { ...beta, id: 'cindy/realtime', realtimeVoice: { ...realtimeVoice, defaultVoice: 'missing' } },
+    ],
+  });
+  expect(result.ok).toBe(true);
+  if (!result.ok) throw new Error(result.error);
+  expect(result.value.models.map(model => model.realtimeVoice)).toEqual([realtimeVoice, withoutSpeed, undefined]);
+});

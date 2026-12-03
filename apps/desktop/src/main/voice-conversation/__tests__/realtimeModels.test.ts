@@ -13,6 +13,7 @@ import type { SpeechCatalogDeps } from '../models.js';
 import {
   CINDY_REALTIME_MODEL_ID,
   CINDY_REALTIME_PRO_MODEL_ID,
+  applyRealtimeVoiceGuide,
   normalizeRealtimeVoiceSelection,
   type RealtimeVoiceSelection,
 } from '../../../shared/realtimeVoice.js';
@@ -494,4 +495,38 @@ it('normalizes and persists Cindy AI Gateway realtime preferences without an age
   settings = normalizeVoiceInputSettings(JSON.parse(JSON.stringify(settings)));
   expect(companionVoicePreference(settings, 'buddy').previousRealtimeSelection).toEqual(gatewaySelection);
   expect(companionVoicePreference(settings, 'buddy').realtimeSelection).toBeUndefined();
+});
+
+// Account directory unit: an explicit guide list replaces the built-in Gateway candidates.
+it('uses the authenticated guide list and native defaults without synthesizing missing models', () => {
+  const guide = {
+    voices: [{ id: 'Cherry', name: 'Cherry' }, { id: 'Ethan', name: 'Ethan' }],
+    defaultVoice: 'Ethan',
+    speed: { min: 0.5, max: 2, default: 1 },
+    tools: { supported: true },
+    inputTranscription: { supported: false },
+  };
+  const id = 'cindy/realtime-beta';
+  const xd = BUNDLED_CATALOG.providers.find(p => p.id === 'xd')!;
+  const deps: SpeechCatalogDeps = {
+    catalog: { ...BUNDLED_CATALOG, providers: [{ ...xd, audioModels: [
+      { id, name: 'Configured name', availability: 'available', mode: 'realtime', realtimeVoice: guide },
+      { id: 'cindy/realtime-beta-pro', name: 'Unavailable', availability: 'requires_payment', mode: 'realtime', realtimeVoice: guide },
+    ] }] },
+    gatewayAllowed: true,
+    gatewayConnection: () => ({ baseUrl: 'https://gateway.test', apiKey: 'fixture-key' }),
+    readKey: () => null,
+    disabled: () => false,
+  };
+  const models = realtimeModels(deps);
+  expect(models.map(model => [model.id, model.name])).toEqual([[id, 'Configured name']]);
+  const selection = normalizeRealtimeVoiceSelection({
+    mode: 'realtime', providerId: 'xd', modelId: id, voice: 'marin', speed: 2, protocol: 'openai-realtime',
+  })!;
+  const connection = resolveRealtimeConnection(deps, selection);
+  expect(connection.url).toBe('wss://gateway.test/v1/realtime?model=cindy%2Frealtime-beta');
+  expect(applyRealtimeVoiceGuide(selection, connection.realtimeVoice)).toMatchObject({ voice: 'Ethan', speed: 2 });
+  expect(applyRealtimeVoiceGuide({ ...selection, voice: 'Cherry' }, guide).voice).toBe('Cherry');
+  expect(() => resolveRealtimeConnection(deps, { ...selection, modelId: CINDY_REALTIME_MODEL_ID })).toThrow();
+  expect(realtimeModels({ ...deps, gatewayAllowed: false })).toEqual([]);
 });

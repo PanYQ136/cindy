@@ -255,7 +255,9 @@ async function runModelsSync(
   markXdGatewayModelAccessUnknown();
   let models: ModelAccessGatewayModel[];
   try {
-    const request = buildModelsSyncRequest(() => getClientEndpoint('modelAccessApiBaseUrl'), canSwitchAutoEngines);
+    const request = buildModelsSyncRequest(
+      () => getClientEndpoint('modelAccessApiBaseUrl'), canSwitchAutoEngines, true,
+    );
     const payload = await withModelsSyncOverallDeadline(
       serverApiFetch<unknown>(request.path, request.options),
     );

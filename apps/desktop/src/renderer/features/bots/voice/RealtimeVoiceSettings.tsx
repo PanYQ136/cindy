@@ -12,6 +12,7 @@ import {
   CINDY_REALTIME_MODEL_ID,
   CINDY_REALTIME_PRO_MODEL_ID,
   DEFAULT_OPENAI_REALTIME_SPEED,
+  applyRealtimeVoiceGuide,
   normalizeRealtimeVoiceSelection,
   realtimeSpeedRange,
   realtimeSystemVoices,
@@ -174,8 +175,10 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
   };
   const isProTier =
     selection?.providerId === 'xd' && selection.modelId === CINDY_REALTIME_PRO_MODEL_ID;
-  const speedRange = selection ? realtimeSpeedRange(selection.protocol) : null;
-  const selectedSpeed = speedDraft ?? selection?.speed ?? DEFAULT_OPENAI_REALTIME_SPEED;
+  const guide = selectedModel?.realtimeVoice;
+  const effectiveSelection = selection && applyRealtimeVoiceGuide(selection, guide);
+  const speedRange = guide ? guide.speed : selection ? realtimeSpeedRange(selection.protocol) : null;
+  const selectedSpeed = speedDraft ?? effectiveSelection?.speed ?? guide?.speed?.default ?? DEFAULT_OPENAI_REALTIME_SPEED;
   const speedLabel = (value: number) =>
     t('bots.voiceMode.speedValue', { speed: value.toFixed(2).replace(/0$/, '') });
   return (
@@ -197,7 +200,7 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
                   value: voiceModelKey(m),
                   label:
                     m.providerId === 'xd'
-                      ? gatewayAliasLabel(m.id, m.name, m.providerName)
+                      ? gatewayAliasLabel(m.realtimeVoice ? '' : m.id, m.name, m.providerName)
                       : [
                           m.name,
                           providerDisplayName({ id: m.providerId, name: m.providerName }, t),
@@ -226,7 +229,7 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
                 if (!model) return;
                 const previous = previousSelection.current;
                 if (previous && voiceModelKey(previous) === key && (!model.protocolLocked || previous.protocol === model.protocol)) {
-                  void save(previous);
+                  void save(applyRealtimeVoiceGuide(previous, model.realtimeVoice));
                   return;
                 }
                 const protocol = model.protocol ?? 'openai-realtime';
@@ -236,7 +239,9 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
                   ...(model.agent ? { agent: model.agent } : {}),
                   modelId: model.id,
                   protocol,
-                  voice: (model.systemVoices ?? realtimeSystemVoices(protocol, model.id))[0]?.id ?? '',
+                  voice: model.realtimeVoice
+                    ? applyRealtimeVoiceGuide({ voice: selection?.voice ?? '' }, model.realtimeVoice).voice
+                    : (model.systemVoices ?? realtimeSystemVoices(protocol, model.id))[0]?.id ?? '',
                 }, !!model.protocol);
               }}
             />
@@ -283,9 +288,11 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
             <RealtimeVoicePicker key={JSON.stringify([voiceModelKey(selection), selection.protocol])}
               preview={preview} previewDisabled={previewDisabled || !selectedModel || loading || saving}
               manualInput={manualInput} model={selectedModel}
-              selection={speedRange && speedDraft !== undefined ? { ...selection, speed: speedDraft } : selection}
+              selection={speedRange && speedDraft !== undefined
+                ? { ...effectiveSelection!, speed: speedDraft }
+                : effectiveSelection!}
               disabled={disabled || saving || !selectedModel}
-              onSelect={(voice) => void save({ ...selection, voice })}
+              onSelect={(voice) => void save({ ...effectiveSelection!, voice })}
             />
           </div>
         )}
@@ -308,7 +315,7 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
                     setSpeedDraft(value);
                   }}
                   onValueCommit={([value]) => {
-                    void save({ ...selection, speed: value });
+                    void save({ ...effectiveSelection!, speed: value });
                   }}
                 />
                 <span className="w-12 shrink-0 text-right text-13 tabular-nums text-[var(--text-primary)]">

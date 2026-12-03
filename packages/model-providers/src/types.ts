@@ -573,6 +573,7 @@ export interface ProviderMediaModel extends Pick<
   "mode" | "description" | "group"
 > {
   nativeApi?: import("./modelAccessBean.js").ModelNativeApi | null;
+  realtimeVoice?: import("./modelAccessBean.js").RealtimeVoiceGuide;
   discoveredMetadata?: ModelMetadata;
   /** Local projection provenance; not part of the public Registry metadata. */
   sourceAgent?: AgentKind;

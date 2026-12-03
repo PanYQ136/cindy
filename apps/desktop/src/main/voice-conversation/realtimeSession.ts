@@ -1,6 +1,8 @@
 import {
   RealtimeProtocolAdapter,
   isPromptEchoTranscript,
+  REALTIME_GUIDE_OUTDATED,
+  RealtimeGuideOutdatedError,
   type RealtimeToolRequest,
 } from './realtimeProtocol.js';
 export { isPromptEchoTranscript } from './realtimeProtocol.js';
@@ -14,11 +16,12 @@ import WebSocket from 'ws';
 import type { AudioGate, AudioTrace } from '@cindy/voice-input-core';
 import {
   DEFAULT_OPENAI_REALTIME_SPEED,
+  applyRealtimeVoiceGuide,
   type RealtimeVoiceSelection,
   type RealtimePlaybackPosition,
 } from '../../shared/realtimeVoice.js';
 import type { VoiceConversationEvent } from '../../shared/voiceConversation.js';
-import type { RealtimeConnection } from './realtimeModels.js';
+import { realtimeConnectionIdentity, type RealtimeConnection } from './realtimeModels.js';
 import { connectRealtimeSocket } from './realtimeSocket.js';
 
 type Event = VoiceConversationEvent['event'];
@@ -124,6 +127,7 @@ export class RealtimeVoiceSession {
   private routeDiagnostics?: RealtimeConnection['diagnostics'];
   private stopped = false;
   private ready = false;
+  private toolsSupported = true;
   private startedAt = 0;
   private muted = false;
   private inputAudioMs = 0;
@@ -222,11 +226,11 @@ export class RealtimeVoiceSession {
     const binding = this.deps.connection();
     this.adapter = new RealtimeProtocolAdapter(binding.protocol);
     this.routeDiagnostics = binding.diagnostics;
-    const identity = JSON.stringify(binding);
+    const identity = realtimeConnectionIdentity(binding);
     const assertCurrent = this.deps.assertCurrent;
     this.deps.assertCurrent = () => {
       assertCurrent();
-      if (JSON.stringify(this.deps.connection()) !== identity)
+      if (realtimeConnectionIdentity(this.deps.connection()) !== identity)
         throw new Error('connection_changed');
     };
     const socket = this.deps.connect
@@ -239,10 +243,12 @@ export class RealtimeVoiceSession {
       socket.terminate();
       throw new Error('call_ended');
     }
-    const configuredSpeed =
-      binding.protocol === 'openai-realtime'
-        ? (this.deps.selection.speed ?? DEFAULT_OPENAI_REALTIME_SPEED)
-        : undefined;
+    const guide = binding.realtimeVoice;
+    const selected = applyRealtimeVoiceGuide(this.deps.selection, guide);
+    this.toolsSupported = guide?.tools.supported !== false;
+    const configuredSpeed = guide
+      ? selected.speed ?? guide.speed?.default
+      : binding.protocol === 'openai-realtime' ? (selected.speed ?? DEFAULT_OPENAI_REALTIME_SPEED) : undefined;
     this.appliedSpeed = configuredSpeed;
     let retriedWithoutSpeed = false;
     let socketOpenedAt = this.now();
@@ -253,7 +259,8 @@ export class RealtimeVoiceSession {
         this.adapter.start({
           kind: 'call',
           model: this.deps.selection.modelId,
-          voice: this.deps.selection.voice,
+          voice: selected.voice,
+          ...(guide && { realtimeVoice: guide }),
           ...(speed !== undefined ? { speed } : {}),
           instructions: nativeVoiceCallInstructions(this.deps.reference),
           ...(this.deps.transcriptionPrompt?.trim()
@@ -347,6 +354,7 @@ export class RealtimeVoiceSession {
           } else if (
             !this.ready &&
             event.type === 'error' &&
+            event.error?.code !== REALTIME_GUIDE_OUTDATED &&
             this.appliedSpeed !== undefined &&
             !retriedWithoutSpeed &&
             (event.error?.type === 'invalid_request_error' ||
@@ -438,6 +446,10 @@ export class RealtimeVoiceSession {
     const type = e.type;
     const id = typeof e.item_id === 'string' && e.item_id.length <= 256 ? e.item_id : '';
     if (type === 'error') {
+      if (this.deps.selection.providerId === 'xd' && e.error?.code === REALTIME_GUIDE_OUTDATED) {
+        this.fail(REALTIME_GUIDE_OUTDATED);
+        return;
+      }
       if (
         this.cancellationEvents.delete(e.error?.event_id) ||
         this.adapter.isIdleCancellation(e.error?.code, this.cancellationEvents.size > 0) ||
@@ -634,14 +646,14 @@ export class RealtimeVoiceSession {
         this.spokenResponses.add(e.response_id);
       }
       this.deps.turn(id, 'assistant', output.text, complete);
-    } else if (type === 'response.function_call_arguments.done') {
+    } else if (this.toolsSupported && type === 'response.function_call_arguments.done') {
       if (!this.adapter.untaggedToolResults || (this.response && e.response_id === this.response)) {
         const tool = this.adapter.readTool(e);
         if (tool) this.receiveTool(tool);
       }
     } else if (type === 'response.done') {
       const responseId = e.response?.id;
-      if (responseId === this.response) {
+      if (this.toolsSupported && responseId === this.response) {
         const tool = this.adapter.readTool(e);
         if (tool && !this.rejectedResponses.has(responseId)) this.receiveTool(tool);
       }
@@ -999,7 +1011,7 @@ export class RealtimeVoiceSession {
       this.explicitResponse = true;
       this.awaitingExplicitKind = isUserReply ? null : explicitKind;
       this.awaitingResponse = true;
-      this.send(this.adapter.createResponse({ disableTools: !isUserReply }));
+      this.send(this.adapter.createResponse({ disableTools: this.toolsSupported && !isUserReply }));
     } catch (error) {
       if (resultsToFlush.length) {
         this.pendingResults.unshift(...resultsToFlush);
@@ -1035,6 +1047,10 @@ export class RealtimeVoiceSession {
       ...(details?.errorCode ? { errorCode: details.errorCode } : {}),
       ...(details?.errorType ? { errorType: details.errorType } : {}),
     };
+    if (reason === REALTIME_GUIDE_OUTDATED) {
+      this.dialReject?.(new RealtimeGuideOutdatedError());
+      this.dialReject = undefined;
+    }
     this.stop();
     const callId = this.deps.callId;
     const route = this.routeDiagnostics;
@@ -1051,7 +1067,8 @@ export class RealtimeVoiceSession {
       ...(details?.httpStatus !== undefined ? { httpStatus: details.httpStatus } : {}),
     });
     const handled = wasReady && info.recoverable && this.deps.onDisconnect?.(info) === true;
-    if (!handled) this.deps.emit({ type: 'error', text: '' });
+    if (!handled && (wasReady || reason !== REALTIME_GUIDE_OUTDATED))
+      this.deps.emit({ type: 'error', text: '' });
   }
   stop(): void {
     if (this.stopped) return;

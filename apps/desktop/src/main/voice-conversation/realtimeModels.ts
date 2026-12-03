@@ -7,6 +7,7 @@ import {
   resolveModelNativeApi,
   type Catalog,
   type ProviderMediaModel,
+  type RealtimeVoiceGuide,
 } from '@cindy/model-providers';
 import {
   CINDY_REALTIME_MODEL_ID,
@@ -15,6 +16,7 @@ import {
   isOpenAiConversationalRealtimeModel,
   officialRealtimeProtocol,
   realtimeSystemVoices,
+  realtimeSpeedRange,
   type RealtimeVoiceModel,
   type RealtimeVoiceSelection,
   type RealtimeProtocol,
@@ -26,12 +28,18 @@ export type RealtimeConnection = {
   url: string;
   headers: Record<string, string>;
   protocol: RealtimeProtocol;
+  realtimeVoice?: RealtimeVoiceGuide;
   diagnostics?: {
     provider: 'xd' | 'openai' | 'dashscope' | 'zhipu' | 'custom';
     requestedModel: string;
     credentialSource: 'gateway' | 'byok';
   };
 };
+
+/** Catalog and display updates are not a credential, endpoint or transport change. */
+export function realtimeConnectionIdentity({ realtimeVoice: _guide, ...transport }: RealtimeConnection): string {
+  return JSON.stringify(transport);
+}
 
 const OFFICIAL_REALTIME_PROVIDERS = {
   'openai-realtime': 'openai',
@@ -98,7 +106,9 @@ function bindings(deps: SpeechCatalogDeps, selection?: RealtimeRoute) {
       // Version only Gateway Realtime; BYOK keeps its explicitly configured API prefix.
       const trimmedPath = base.pathname.replace(/\/+$/, '');
       base.pathname = trimmedPath.endsWith('/v1') ? trimmedPath : `${trimmedPath}/v1`;
-      const addGatewayBinding = (id: string, name: string, pickerVisible: boolean) => {
+      const addGatewayBinding = (
+        id: string, name: string, pickerVisible: boolean, realtimeVoice?: RealtimeVoiceGuide,
+      ) => {
         if (selection && (selection.agent !== undefined || selection.modelId !== id)) return;
         result.push({
           model: {
@@ -109,11 +119,13 @@ function bindings(deps: SpeechCatalogDeps, selection?: RealtimeRoute) {
             protocol: 'openai-realtime',
             protocolLocked: true,
             pickerVisible,
+            ...(realtimeVoice ? { realtimeVoice, systemVoices: realtimeVoice.voices } : {}),
           },
           connection: {
             url: realtimeSocketUrl(base, id, 'openai-realtime'),
             headers: realtimeHeaders(apiKey),
             protocol: 'openai-realtime',
+            ...(realtimeVoice ? { realtimeVoice } : {}),
             diagnostics: {
               provider: 'xd',
               requestedModel: publicRealtimeModelId(id),
@@ -122,6 +134,17 @@ function bindings(deps: SpeechCatalogDeps, selection?: RealtimeRoute) {
           },
         });
       };
+      const guided = (provider.audioModels ?? []).filter(
+        (media) => media.mode === 'realtime' && media.realtimeVoice,
+      );
+      if (guided.length) {
+        for (const media of guided) {
+          if (media.availability === 'available' && !media.disabled && !deps.disabled('xd', media.id)) {
+            addGatewayBinding(media.id, media.name, isModelVisible(undefined, media.defaultEnabled), media.realtimeVoice);
+          }
+        }
+        continue;
+      }
       // Dedicated hidden Gateway aliases (like cindy/auto-review): filtered out of
       // /api/model-access/models, so expose both standard (mini) and pro (realtime-2)
       // tiers directly whenever Gateway access is active and neither Cindy AI nor
@@ -257,13 +280,19 @@ export function realtimeModels(deps: SpeechCatalogDeps): RealtimeVoiceModel[] {
 }
 export function resolveRealtimeConnection(
   deps: SpeechCatalogDeps,
-  selection: RealtimeRoute,
+  selection: RealtimeRoute & Partial<Pick<RealtimeVoiceSelection, 'speed'>>,
 ): RealtimeConnection {
   const binding = bindings(deps, selection).find(
     (b) => voiceModelKey(b.model) === voiceModelKey(selection),
   );
   if (!binding?.connection) throw new Error('realtime_model_unavailable');
-  return binding.connection;
+  const { connection } = binding;
+  if (selection.providerId === 'xd' && !connection.realtimeVoice && selection.speed !== undefined) {
+    const range = realtimeSpeedRange(connection.protocol);
+    if (!range || selection.speed < range.min || selection.speed > range.max)
+      throw new Error('invalid_realtime_speed');
+  }
+  return connection;
 }
 
 /** Never move a BYOK credential to another origin or query an arbitrary WS proxy. */

@@ -3,6 +3,16 @@ import {
   type RealtimeProtocol,
 } from '../../shared/realtimeVoice.js';
 
+import type { RealtimeVoiceGuide } from '@cindy/model-providers';
+
+export const REALTIME_GUIDE_OUTDATED = 'realtime_guide_outdated';
+
+export class RealtimeGuideOutdatedError extends Error {
+  constructor() {
+    super(REALTIME_GUIDE_OUTDATED);
+  }
+}
+
 const PROMPT_ECHO_PUNCTUATION = /[\s,，、.。;；:：!！?？"'`()（）[\]【】\-_/]+/g;
 
 /**
@@ -111,7 +121,12 @@ export class RealtimePcmResampler {
   }
 }
 
-type SessionOptions = { model: string; voice: string; speed?: number } & (
+type SessionOptions = {
+  model: string;
+  voice: string;
+  speed?: number;
+  realtimeVoice?: RealtimeVoiceGuide;
+} & (
   | {
       kind: 'call';
       instructions: string;
@@ -137,21 +152,22 @@ function sessionUpdate(protocol: RealtimeProtocol, options: SessionOptions) {
   let session;
   switch (protocol) {
     case 'openai-realtime': {
-      const transcriptionModel = call ? options.transcriptionModel?.trim() : undefined;
+      const transcriptionModel = call && options.realtimeVoice?.inputTranscription.supported !== false
+        ? options.transcriptionModel?.trim() : undefined;
       const prompt = call ? options.transcriptionPrompt?.trim() : undefined;
       const language = call ? normalizeTranscriptionLanguage(options.transcriptionLanguage) : undefined;
-      const range = realtimeSpeedRange(protocol);
+      const range = options.realtimeVoice ? options.realtimeVoice.speed : realtimeSpeedRange(protocol);
       const speed =
         range &&
         typeof options.speed === 'number' &&
         Number.isFinite(options.speed) &&
         options.speed >= range.min &&
         options.speed <= range.max
-          ? Math.round(options.speed * 100) / 100
+          ? options.realtimeVoice ? options.speed : Math.round(options.speed * 100) / 100
           : undefined;
       session = {
         type: 'realtime', ...instructions, output_modalities: ['audio'],
-        ...(call && { tools: [{ type: 'function', ...handoff }] }),
+        ...(call && options.realtimeVoice?.tools.supported !== false && { tools: [{ type: 'function', ...handoff }] }),
         audio: {
           input: call ? {
             format: { type: 'audio/pcm', rate: 24000 },

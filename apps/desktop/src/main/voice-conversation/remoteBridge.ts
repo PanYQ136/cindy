@@ -14,6 +14,7 @@ import {
 } from '@cindy/device-link';
 import {
   CINDY_REALTIME_MODEL_ID,
+  applyRealtimeVoiceGuide,
   normalizeRealtimeVoiceSelection,
   realtimeSystemVoices,
   type RealtimeVoiceModel,
@@ -67,6 +68,7 @@ export type RemoteVoiceCallBridgeDeps = {
 
 function toRemoteModelOption(model: RealtimeVoiceModel): RemoteVoiceCallModelOption {
   const protocol = model.protocol ?? 'openai-realtime';
+  const defaultVoice = model.realtimeVoice?.defaultVoice;
   const systemVoices =
     model.systemVoices && model.systemVoices.length > 0
       ? model.systemVoices.map((v) => ({ id: v.id, name: v.name }))
@@ -80,7 +82,10 @@ function toRemoteModelOption(model: RealtimeVoiceModel): RemoteVoiceCallModelOpt
     ...(model.protocol ? { protocol: model.protocol } : {}),
     protocolLocked: model.protocolLocked,
     ...(model.pickerVisible !== undefined ? { pickerVisible: model.pickerVisible } : {}),
-    systemVoices,
+    // Older controllers choose the first voice as the default.
+    systemVoices: defaultVoice
+      ? [...systemVoices.filter(v => v.id === defaultVoice), ...systemVoices.filter(v => v.id !== defaultVoice)]
+      : systemVoices,
   };
 }
 
@@ -109,7 +114,7 @@ export function resolveRemoteRealtimeSelection(
     if (matched) {
       return {
         selection: {
-          ...saved,
+          ...applyRealtimeVoiceGuide(saved, matched.realtimeVoice),
           protocol: matched.protocolLocked && matched.protocol ? matched.protocol : saved.protocol,
         },
         modelName: matched.name,
@@ -126,6 +131,7 @@ export function resolveRemoteRealtimeSelection(
   if (!candidate) return null;
   const protocol = candidate.protocol ?? 'openai-realtime';
   const voice =
+    candidate.realtimeVoice?.defaultVoice ??
     candidate.systemVoices?.[0]?.id ??
     realtimeSystemVoices(protocol, candidate.id)[0]?.id ??
     'alloy';

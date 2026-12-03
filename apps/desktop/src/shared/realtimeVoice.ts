@@ -1,14 +1,16 @@
-import type { AgentKind } from '@cindy/model-providers';
+import type { AgentKind, RealtimeVoiceGuide } from '@cindy/model-providers';
 import { GLM_REALTIME_FLASH } from './glmRealtimeDiscovery.js';
 import { alibabaSystemVoices } from './alibabaSpeechVoices.js';
 import { normalizeSpeechVoiceId, type SpeechVoice } from './voiceConversation.js';
 
 export const CINDY_REALTIME_MODEL_ID = 'cindy/realtime';
 export const CINDY_REALTIME_PRO_MODEL_ID = 'cindy/realtime-pro';
+const CINDY_GUIDE_ONLY_ALIASES = new Set(['cindy/realtime-beta', 'cindy/realtime-beta-pro']);
 export const CINDY_TRANSCRIPTION_MODEL_ID = 'cindy/transcription';
 
 export function isCindyRealtimeAlias(modelId: string): boolean {
-  return modelId === CINDY_REALTIME_MODEL_ID || modelId === CINDY_REALTIME_PRO_MODEL_ID;
+  return modelId === CINDY_REALTIME_MODEL_ID || modelId === CINDY_REALTIME_PRO_MODEL_ID ||
+    CINDY_GUIDE_ONLY_ALIASES.has(modelId);
 }
 export const COMPATIBLE_REALTIME_PROTOCOLS = ['openai-realtime', 'qwen-audio-realtime'] as const;
 const REALTIME_PROTOCOLS = [...COMPATIBLE_REALTIME_PROTOCOLS, 'glm-realtime'] as const;
@@ -31,7 +33,7 @@ export type RealtimeVoiceSelection = {
   modelId: string;
   voice: string;
   protocol: RealtimeProtocol;
-  /** Optional OpenAI Realtime native `audio.output.speed` (0.25–1.5). */
+  /** Native output speed, validated against the selected model in Main. */
   speed?: number;
 };
 export type RealtimeVoiceModel = {
@@ -45,6 +47,7 @@ export type RealtimeVoiceModel = {
   pickerVisible?: boolean;
   systemVoices?: SpeechVoice[];
   hasCustomVoiceCatalog?: boolean;
+  realtimeVoice?: RealtimeVoiceGuide;
 };
 export type RealtimePlaybackPosition = { itemId: string; playedMs: number };
 export type RealtimeVoiceEvent =
@@ -74,8 +77,8 @@ export function normalizeRealtimeVoiceSelection(
     (!speedRange ||
       typeof speed !== 'number' ||
       !Number.isFinite(speed) ||
-      speed < speedRange.min ||
-      speed > speedRange.max)
+      speed <= 0 ||
+      (!gateway && (speed < speedRange.min || speed > speedRange.max)))
   )
     return;
   if (
@@ -96,8 +99,23 @@ export function normalizeRealtimeVoiceSelection(
     modelId: v.modelId.trim(),
     voice,
     protocol: v.protocol!,
-    ...(speed !== undefined ? { speed: Math.round(speed * 100) / 100 } : {}),
+    ...(speed !== undefined ? { speed: gateway ? speed : Math.round(speed * 100) / 100 } : {}),
   };
+}
+
+/** Apply only the selected model's own voice IDs/defaults. Never translate IDs. */
+export function applyRealtimeVoiceGuide<T extends Pick<RealtimeVoiceSelection, 'voice' | 'speed'>>(
+  selection: T,
+  guide: RealtimeVoiceGuide | undefined,
+): T {
+  if (!guide) return selection;
+  const { speed, ...rest } = selection;
+  const range = guide.speed;
+  return {
+    ...rest,
+    voice: guide.voices.some(({ id }) => id === selection.voice) ? selection.voice : guide.defaultVoice,
+    ...(range && speed !== undefined && speed >= range.min && speed <= range.max ? { speed } : {}),
+  } as T;
 }
 
 export function normalizeRealtimeVoicePreferences(

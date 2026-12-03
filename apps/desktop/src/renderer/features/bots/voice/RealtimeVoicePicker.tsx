@@ -79,12 +79,12 @@ export function RealtimeVoicePicker({ model, selection, disabled, preview, previ
       ? [{ label: t('bots.voiceMode.realtime.myVoices'), options: custom.map(toOption) }]
       : []),
     ...(system.length ? [{ label: t('bots.voiceMode.realtime.systemVoices'), options: system.map(toOption) }] : []),
-    {
+    ...(!model?.realtimeVoice ? [{
       options: [
         ...(unknown ? [toOption({ id: voice, name: voice })] : []),
         { value: 'manual', label: t('bots.voiceMode.manualVoice') },
       ],
-    },
+    }] : []),
   ];
   return (
     <div className="min-w-0 flex-[2] basis-48 space-y-2">

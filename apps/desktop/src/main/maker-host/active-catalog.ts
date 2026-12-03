@@ -205,6 +205,7 @@ export interface XdGatewayAgentOverride {
  * 能力字段已由服务端一次归一化,客户端不再二次转换(见 model-access/index.ts)。
  */
 export interface XdGatewayModelInfo {
+  realtimeVoice?: import("@cindy/model-providers").RealtimeVoiceGuide;
   displayPricing?: ModelDisplayPricing;
   currency?: 'USD' | 'CNY';
   id: string;
@@ -1206,6 +1207,7 @@ function projectXdGatewayMediaModels(
       mode: model.mode,
       ...(model.availability ? { availability: model.availability } : {}),
       ...(model.modalities ? { modalities: model.modalities } : {}),
+      ...(model.realtimeVoice ? { realtimeVoice: model.realtimeVoice } : {}),
       discoveredMetadata: pickModelMetadata(model),
     }));
   const evaluationModels = gatewayModels
