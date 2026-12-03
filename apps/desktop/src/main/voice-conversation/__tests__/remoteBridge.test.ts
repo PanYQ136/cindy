@@ -24,6 +24,7 @@ function gatewayModel(): RealtimeVoiceModel {
     protocol: 'openai-realtime',
     protocolLocked: true,
     pickerVisible: true,
+    legacyGatewayTier: 'standard',
   };
 }
 
@@ -117,7 +118,7 @@ describe('RemoteVoiceCallBridge', () => {
       selection: null,
       customized: true,
       realtimeSelection: {
-        mode: 'realtime', providerId: 'removed-byok', modelId: 'realtime',
+        mode: 'realtime', providerId: 'xd', modelId: 'cindy/realtime-x',
         protocol: 'openai-realtime', voice: 'alloy',
       },
       sentencePlayback: true,

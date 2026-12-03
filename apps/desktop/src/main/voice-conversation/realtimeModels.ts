@@ -12,7 +12,6 @@ import {
 import {
   CINDY_REALTIME_MODEL_ID,
   CINDY_REALTIME_PRO_MODEL_ID,
-  isCindyRealtimeAlias,
   isOpenAiConversationalRealtimeModel,
   officialRealtimeProtocol,
   realtimeSystemVoices,
@@ -37,8 +36,8 @@ export type RealtimeConnection = {
 };
 
 /** Catalog and display updates are not a credential, endpoint or transport change. */
-export function realtimeConnectionIdentity({ realtimeVoice: _guide, ...transport }: RealtimeConnection): string {
-  return JSON.stringify(transport);
+export function realtimeConnectionIdentity({ url, headers, protocol }: RealtimeConnection): string {
+  return JSON.stringify({ url, headers, protocol });
 }
 
 const OFFICIAL_REALTIME_PROVIDERS = {
@@ -50,8 +49,6 @@ const OFFICIAL_REALTIME_PROVIDERS = {
 // Only checked-in IDs can reach the log, including GLM Flash which is verified
 // through the provider discovery flow rather than the bundled model registry.
 const PUBLIC_REALTIME_MODEL_IDS = new Set([
-  CINDY_REALTIME_MODEL_ID,
-  CINDY_REALTIME_PRO_MODEL_ID,
   GLM_REALTIME_FLASH,
   ...(BUNDLED_CATALOG.modelRegistry?.baseModels ?? [])
     .filter((model) => model.defaults.mode === 'realtime')
@@ -108,6 +105,7 @@ function bindings(deps: SpeechCatalogDeps, selection?: RealtimeRoute) {
       base.pathname = trimmedPath.endsWith('/v1') ? trimmedPath : `${trimmedPath}/v1`;
       const addGatewayBinding = (
         id: string, name: string, pickerVisible: boolean, realtimeVoice?: RealtimeVoiceGuide,
+        legacyGatewayTier?: RealtimeVoiceModel['legacyGatewayTier'],
       ) => {
         if (selection && (selection.agent !== undefined || selection.modelId !== id)) return;
         result.push({
@@ -119,6 +117,7 @@ function bindings(deps: SpeechCatalogDeps, selection?: RealtimeRoute) {
             protocol: 'openai-realtime',
             protocolLocked: true,
             pickerVisible,
+            ...(legacyGatewayTier ? { legacyGatewayTier } : {}),
             ...(realtimeVoice ? { realtimeVoice, systemVoices: realtimeVoice.voices } : {}),
           },
           connection: {
@@ -128,7 +127,7 @@ function bindings(deps: SpeechCatalogDeps, selection?: RealtimeRoute) {
             ...(realtimeVoice ? { realtimeVoice } : {}),
             diagnostics: {
               provider: 'xd',
-              requestedModel: publicRealtimeModelId(id),
+              requestedModel: legacyGatewayTier ? id : publicRealtimeModelId(id),
               credentialSource: 'gateway',
             },
           },
@@ -150,14 +149,16 @@ function bindings(deps: SpeechCatalogDeps, selection?: RealtimeRoute) {
       // tiers directly whenever Gateway access is active and neither Cindy AI nor
       // the alias is disabled.
       if (!deps.disabled('xd', CINDY_REALTIME_MODEL_ID)) {
-        addGatewayBinding(CINDY_REALTIME_MODEL_ID, 'Cindy Realtime', true);
+        addGatewayBinding(CINDY_REALTIME_MODEL_ID, 'Cindy Realtime', true, undefined, 'standard');
       }
       if (!deps.disabled('xd', CINDY_REALTIME_PRO_MODEL_ID)) {
-        addGatewayBinding(CINDY_REALTIME_PRO_MODEL_ID, 'Cindy Realtime Pro', true);
+        addGatewayBinding(CINDY_REALTIME_PRO_MODEL_ID, 'Cindy Realtime Pro', true, undefined, 'pro');
       }
       for (const media of provider.audioModels ?? []) {
         if (
-          isCindyRealtimeAlias(media.id) ||
+          // The old public catalog cannot grant access to a reserved alias.
+          // Guided routes above need no model ID or namespace check.
+          media.id.startsWith('cindy/') ||
           media.mode !== 'realtime' ||
           media.disabled ||
           deps.disabled('xd', media.id) ||

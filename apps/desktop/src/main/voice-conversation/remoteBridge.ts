@@ -13,7 +13,6 @@ import {
   type RemoteVoiceCallWireEvent,
 } from '@cindy/device-link';
 import {
-  CINDY_REALTIME_MODEL_ID,
   applyRealtimeVoiceGuide,
   normalizeRealtimeVoiceSelection,
   realtimeSystemVoices,
@@ -122,11 +121,11 @@ export function resolveRemoteRealtimeSelection(
     }
     return null;
   }
-  const gatewayDefault = models.find(
-    (m) => m.providerId === 'xd' && m.id === CINDY_REALTIME_MODEL_ID,
+  const legacyDefault = models.find(
+    (m) => m.providerId === 'xd' && m.legacyGatewayTier === 'standard',
   );
   const candidate =
-    gatewayDefault ??
+    legacyDefault ??
     models.find((m) => m.pickerVisible !== false && m.protocol !== undefined);
   if (!candidate) return null;
   const protocol = candidate.protocol ?? 'openai-realtime';

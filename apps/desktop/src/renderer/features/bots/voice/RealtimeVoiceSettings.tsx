@@ -9,8 +9,6 @@ import type { VoicePreviewController } from './VoicePreviewController';
 import { RealtimeVoicePicker } from './RealtimeVoicePicker';
 import { voiceModelKey } from '@/../shared/voiceConversation';
 import {
-  CINDY_REALTIME_MODEL_ID,
-  CINDY_REALTIME_PRO_MODEL_ID,
   DEFAULT_OPENAI_REALTIME_SPEED,
   applyRealtimeVoiceGuide,
   normalizeRealtimeVoiceSelection,
@@ -162,19 +160,16 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
     else setSelection(next);
   };
   const hideSpeech = loading || (!!selection && !readAloudOpen);
-  const gatewayAliasLabel = (modelId: string, fallbackName: string, providerName: string) => {
-    const modelLabel =
-      modelId === CINDY_REALTIME_MODEL_ID
-        ? t('bots.voiceMode.realtime.title')
-        : modelId === CINDY_REALTIME_PRO_MODEL_ID
-          ? t('bots.voiceMode.realtime.proTitle')
-          : fallbackName;
-    return [modelLabel, providerDisplayName({ id: 'xd', name: providerName }, t)]
+  const modelLabel = (model: Pick<RealtimeVoiceModel, 'name' | 'providerId' | 'providerName' | 'legacyGatewayTier'>) => {
+    const name = model.legacyGatewayTier === 'standard'
+      ? t('bots.voiceMode.realtime.title')
+      : model.legacyGatewayTier === 'pro'
+        ? t('bots.voiceMode.realtime.proTitle')
+        : model.name;
+    return [name, providerDisplayName({ id: model.providerId, name: model.providerName }, t)]
       .filter(Boolean)
       .join(' · ');
   };
-  const isProTier =
-    selection?.providerId === 'xd' && selection.modelId === CINDY_REALTIME_PRO_MODEL_ID;
   const guide = selectedModel?.realtimeVoice;
   const effectiveSelection = selection && applyRealtimeVoiceGuide(selection, guide);
   const speedRange = guide ? guide.speed : selection ? realtimeSpeedRange(selection.protocol) : null;
@@ -198,22 +193,14 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
                 { value: 'speech', label: t('bots.voiceMode.realtime.off') },
                 ...Array.from(visible.values(), (m) => ({
                   value: voiceModelKey(m),
-                  label:
-                    m.providerId === 'xd'
-                      ? gatewayAliasLabel(m.realtimeVoice ? '' : m.id, m.name, m.providerName)
-                      : [
-                          m.name,
-                          providerDisplayName({ id: m.providerId, name: m.providerName }, t),
-                        ]
-                          .filter(Boolean)
-                          .join(' · '),
+                  label: modelLabel(m),
                 })),
                 ...(selection && !selectedModel
                   ? [{
                       value: voiceModelKey(selection),
                       label:
                         selection.providerId === 'xd'
-                          ? gatewayAliasLabel(selection.modelId, selection.modelId, '')
+                          ? modelLabel({ name: selection.modelId, providerId: 'xd', providerName: '' })
                           : selection.modelId,
                       disabled: true,
                     }]
@@ -247,7 +234,7 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
             />
           )}
         </FormField>
-        {isProTier && (
+        {selectedModel?.legacyGatewayTier === 'pro' && (
           <p className="text-12 leading-relaxed text-[var(--text-secondary)]">
             {t('bots.voiceMode.realtime.proCostHint')}
           </p>

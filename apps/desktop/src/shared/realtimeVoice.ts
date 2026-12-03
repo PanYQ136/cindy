@@ -5,13 +5,8 @@ import { normalizeSpeechVoiceId, type SpeechVoice } from './voiceConversation.js
 
 export const CINDY_REALTIME_MODEL_ID = 'cindy/realtime';
 export const CINDY_REALTIME_PRO_MODEL_ID = 'cindy/realtime-pro';
-const CINDY_GUIDE_ONLY_ALIASES = new Set(['cindy/realtime-beta', 'cindy/realtime-beta-pro']);
 export const CINDY_TRANSCRIPTION_MODEL_ID = 'cindy/transcription';
 
-export function isCindyRealtimeAlias(modelId: string): boolean {
-  return modelId === CINDY_REALTIME_MODEL_ID || modelId === CINDY_REALTIME_PRO_MODEL_ID ||
-    CINDY_GUIDE_ONLY_ALIASES.has(modelId);
-}
 export const COMPATIBLE_REALTIME_PROTOCOLS = ['openai-realtime', 'qwen-audio-realtime'] as const;
 const REALTIME_PROTOCOLS = [...COMPATIBLE_REALTIME_PROTOCOLS, 'glm-realtime'] as const;
 export type RealtimeProtocol = (typeof REALTIME_PROTOCOLS)[number];
@@ -48,6 +43,8 @@ export type RealtimeVoiceModel = {
   systemVoices?: SpeechVoice[];
   hasCustomVoiceCatalog?: boolean;
   realtimeVoice?: RealtimeVoiceGuide;
+  /** Presentation/defaulting for the two built-in routes when no guide is available. */
+  legacyGatewayTier?: 'standard' | 'pro';
 };
 export type RealtimePlaybackPosition = { itemId: string; playedMs: number };
 export type RealtimeVoiceEvent =

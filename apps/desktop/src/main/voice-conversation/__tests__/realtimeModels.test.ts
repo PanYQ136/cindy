@@ -294,6 +294,7 @@ it('exposes the dedicated cindy/realtime and cindy/realtime-pro aliases without 
       protocol: 'openai-realtime',
       protocolLocked: true,
       pickerVisible: true,
+      legacyGatewayTier: 'standard',
     },
     {
       id: CINDY_REALTIME_PRO_MODEL_ID,
@@ -303,6 +304,7 @@ it('exposes the dedicated cindy/realtime and cindy/realtime-pro aliases without 
       protocol: 'openai-realtime',
       protocolLocked: true,
       pickerVisible: true,
+      legacyGatewayTier: 'pro',
     },
   ]);
   expect(
@@ -392,6 +394,7 @@ it('admits Cindy AI Gateway conversational realtime models alongside cindy/realt
     media('openai/gpt-realtime-2'),
     media('future/custom-voice-rt', { nativeApi: 'openai-realtime', modalities: { input: ['audio'], output: ['audio'] } }),
     media('future/unverified-rt'),
+    media('cindy/realtime-x', { nativeApi: 'openai-realtime', modalities: { input: ['audio'], output: ['audio'] } }),
     media('gpt-realtime-2.1', { availability: 'requires_payment' }),
     media('gpt-realtime-1.5', { availability: undefined }),
     media('gpt-realtime', { disabled: true }),

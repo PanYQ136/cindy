@@ -4,9 +4,9 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { VoiceConversationService } from '../service.js';
 import { hasVoiceConversationLease } from '../lease.js';
 import type { CompanionCallDialogue } from '../dialogue.js';
-import { BUNDLED_CATALOG, buildUserProvider } from '@cindy/model-providers';
+import { BUNDLED_CATALOG, buildUserProvider, parseListModelsResponse } from '@cindy/model-providers';
 import { CINDY_REALTIME_MODEL_ID } from '../../../shared/realtimeVoice.js';
-import { resolveRealtimeConnection, type RealtimeConnection } from '../realtimeModels.js';
+import { realtimeModels, resolveRealtimeConnection, type RealtimeConnection } from '../realtimeModels.js';
 
 vi.mock('../../maker-host/outbound-fetch.desktop.js', () => ({
   createOutboundHttpAgent: async () => undefined,
@@ -1030,6 +1030,49 @@ const guidedVoice = {
   tools: { supported: true },
   inputTranscription: { supported: false },
 };
+
+// Loopback integration: use the validated account directory and the real binding
+// resolver for an ID unknown to the client. Revoking the entry must block a new dial.
+it('dials a new gateway model using only its account guide', async () => {
+  const f = await fixture('openai-realtime');
+  const id = 'cindy/realtime-x';
+  const response = parseListModelsResponse({
+    schemaVersion: 5, accountTier: 'not_applicable',
+    models: [{
+      id, name: 'Directory voice', mode: 'realtime', agents: [], currency: 'USD',
+      availability: 'available', realtimeVoice: guidedVoice,
+      modalities: { input: ['audio'], output: ['audio'] },
+    }],
+  });
+  if (!response.ok) throw new Error(response.error);
+  const gateway = BUNDLED_CATALOG.providers.find(provider => provider.id === 'xd')!;
+  const baseUrl = f.deps.realtimeConnection().url.replace('ws:', 'http:');
+  let audioModels = response.value.models.map(model => ({ ...model, name: model.name ?? model.id }));
+  const catalogDeps = () => ({
+    catalog: { ...BUNDLED_CATALOG, providers: [{ ...gateway, audioModels }] },
+    gatewayAllowed: true,
+    disabled: () => false,
+    readKey: () => null,
+    gatewayConnection: () => ({ baseUrl, apiKey: 'fixture-key' }),
+  });
+  const path = Promise.withResolvers<string | undefined>();
+  f.server.once('connection', (_socket, request) => path.resolve(request.url));
+  const selection = {
+    ...f.selection, providerId: 'xd', agent: undefined, modelId: id, voice: 'old-voice', speed: 2,
+  };
+  f.deps.realtimeConnection = () => resolveRealtimeConnection(catalogDeps(), selection);
+
+  expect(realtimeModels(catalogDeps()).map(model => model.id)).toEqual([id]);
+  await expect(f.service.start(1, selection)).resolves.toEqual({ callId: selection.callId });
+  expect(await path.promise).toBe('/v1/realtime?model=cindy%2Frealtime-x');
+  expect(f.received[0].session.audio.output).toMatchObject({ voice: guidedVoice.defaultVoiceId, speed: 2 });
+
+  await f.service.end(1, selection.callId);
+  audioModels = [];
+  expect(realtimeModels(catalogDeps()).some(model => model.id === id)).toBe(false);
+  await expect(f.service.start(1, selection)).rejects.toThrow('realtime_model_unavailable');
+  expect(f.connectionCount).toBe(1);
+});
 
 // Loopback integration: match the nested event ID and refresh once. An ordinary
 // speed retry or needless redial would use the old voice or open an extra socket.
