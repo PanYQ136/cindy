@@ -28,7 +28,7 @@ function guidedGatewayModels(): RealtimeVoiceModel[] {
       id, name, providerId: 'xd', providerName: 'Cindy AI', protocol: 'openai-realtime', protocolLocked: true,
       systemVoices: voices,
       realtimeVoice: {
-        voices, defaultVoice: voice, ...(speed ? { speed } : {}),
+        voices, defaultVoiceId: voice, ...(speed ? { speed } : {}),
         tools: { supported: true }, inputTranscription: { supported: false },
       },
     };

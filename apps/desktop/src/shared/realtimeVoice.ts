@@ -113,7 +113,7 @@ export function applyRealtimeVoiceGuide<T extends Pick<RealtimeVoiceSelection, '
   const range = guide.speed;
   return {
     ...rest,
-    voice: guide.voices.some(({ id }) => id === selection.voice) ? selection.voice : guide.defaultVoice,
+    voice: guide.voices.some(({ id }) => id === selection.voice) ? selection.voice : guide.defaultVoiceId,
     ...(range && speed !== undefined && speed >= range.min && speed <= range.max ? { speed } : {}),
   } as T;
 }

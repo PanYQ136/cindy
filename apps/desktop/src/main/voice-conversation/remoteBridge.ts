@@ -68,7 +68,7 @@ export type RemoteVoiceCallBridgeDeps = {
 
 function toRemoteModelOption(model: RealtimeVoiceModel): RemoteVoiceCallModelOption {
   const protocol = model.protocol ?? 'openai-realtime';
-  const defaultVoice = model.realtimeVoice?.defaultVoice;
+  const defaultVoice = model.realtimeVoice?.defaultVoiceId;
   const systemVoices =
     model.systemVoices && model.systemVoices.length > 0
       ? model.systemVoices.map((v) => ({ id: v.id, name: v.name }))
@@ -131,7 +131,7 @@ export function resolveRemoteRealtimeSelection(
   if (!candidate) return null;
   const protocol = candidate.protocol ?? 'openai-realtime';
   const voice =
-    candidate.realtimeVoice?.defaultVoice ??
+    candidate.realtimeVoice?.defaultVoiceId ??
     candidate.systemVoices?.[0]?.id ??
     realtimeSystemVoices(protocol, candidate.id)[0]?.id ??
     'alloy';

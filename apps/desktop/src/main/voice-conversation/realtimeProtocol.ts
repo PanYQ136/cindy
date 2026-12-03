@@ -5,14 +5,6 @@ import {
 
 import type { RealtimeVoiceGuide } from '@cindy/model-providers';
 
-export const REALTIME_GUIDE_OUTDATED = 'realtime_guide_outdated';
-
-export class RealtimeGuideOutdatedError extends Error {
-  constructor() {
-    super(REALTIME_GUIDE_OUTDATED);
-  }
-}
-
 const PROMPT_ECHO_PUNCTUATION = /[\s,，、.。;；:：!！?？"'`()（）[\]【】\-_/]+/g;
 
 /**

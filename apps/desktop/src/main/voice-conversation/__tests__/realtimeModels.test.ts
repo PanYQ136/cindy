@@ -501,7 +501,7 @@ it('normalizes and persists Cindy AI Gateway realtime preferences without an age
 it('uses the authenticated guide list and native defaults without synthesizing missing models', () => {
   const guide = {
     voices: [{ id: 'Cherry', name: 'Cherry' }, { id: 'Ethan', name: 'Ethan' }],
-    defaultVoice: 'Ethan',
+    defaultVoiceId: 'Ethan',
     speed: { min: 0.5, max: 2, default: 1 },
     tools: { supported: true },
     inputTranscription: { supported: false },

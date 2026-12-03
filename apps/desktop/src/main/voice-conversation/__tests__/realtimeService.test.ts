@@ -20,6 +20,7 @@ async function fixture(
   protocol: 'qwen-audio-realtime' | 'openai-realtime' | 'glm-realtime' = 'qwen-audio-realtime',
   rejectStatus?: number,
   rejectGuideUpdate?: (count: number) => boolean,
+  closeGuideSocket?: 'on-rejection' | 'on-resend',
 ) {
   const server = new WebSocketServer({
     host: '127.0.0.1',
@@ -34,6 +35,8 @@ async function fixture(
   if (!address || typeof address === 'string') throw new Error('listener');
   const received: any[] = [];
   let guideUpdates = 0;
+  let connectionCount = 0;
+  const rejectedSocketClosed = Promise.withResolvers<void>();
   let peer!: WebSocket;
   const dialogue = {
     start: vi.fn(async () => {}),
@@ -45,15 +48,26 @@ async function fixture(
     nativeInterrupt: vi.fn(),
   };
   server.on('connection', (socket) => {
+    connectionCount += 1;
     peer = socket;
     socket.on('message', (bytes) => {
       const e = JSON.parse(bytes.toString());
       received.push(e);
       if (e.type === 'session.update') {
-        const event = rejectGuideUpdate?.(++guideUpdates)
-          ? { type: 'error', error: { type: 'invalid_request_error', code: 'realtime_guide_outdated' } }
+        guideUpdates += 1;
+        const rejected = rejectGuideUpdate?.(guideUpdates);
+        if (closeGuideSocket === 'on-resend' && guideUpdates === 2) {
+          socket.close(1001);
+          return;
+        }
+        const event = rejected
+          ? guideError(e.event_id)
           : { type: 'session.updated', session: e.session };
         socket.send(JSON.stringify(event));
+        if (rejected && closeGuideSocket === 'on-rejection') {
+          socket.once('close', () => rejectedSocketClosed.resolve());
+          socket.close(1001);
+        }
       }
     });
   });
@@ -105,6 +119,8 @@ async function fixture(
     selection,
     received,
     server,
+    get connectionCount() { return connectionCount; },
+    rejectedSocketClosed: rejectedSocketClosed.promise,
     send: (e: object) => peer.send(JSON.stringify(e)),
   };
 }
@@ -438,6 +454,8 @@ it('aborts realtime reconnect if connection config changes and falls back to err
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('listener');
   let guideUpdates = 0;
+  let connectionCount = 0;
+  const rejectedSocketClosed = Promise.withResolvers<void>();
   let peer!: WebSocket;
   let rejectAll = false;
   server.on('connection', (socket) => {
@@ -996,24 +1014,40 @@ it('suspends and resumes local realtime calls for dictation while preserving pri
   await f.service.end('remote:phone-1');
 });
 
-// Loopback integration: an invalid_request_error with the guide code must bypass the
-// speed retry, refresh once, and use the new guide on a newly opened connection.
-it.each([false, true])('refreshes/re-dials at most once for a stale guide (retry also rejected: %s)', async repeated => {
-  const f = await fixture('openai-realtime', undefined, attempt => repeated || attempt === 1);
+function guideError(updateId: string) {
+  return { type: 'error', event_id: 'server-error', error: {
+    type: 'invalid_request_error',
+    code: 'realtime_guide_outdated',
+    event_id: updateId,
+    param: 'session.audio.output.speed',
+  } };
+}
+
+const guidedVoice = {
+  voices: [{ id: 'Cherry', name: 'Cherry' }],
+  defaultVoiceId: 'Cherry',
+  speed: { min: 0.5, max: 2, default: 1 },
+  tools: { supported: true },
+  inputTranscription: { supported: false },
+};
+
+// Loopback integration: match the nested event ID and refresh once. An ordinary
+// speed retry or needless redial would use the old voice or open an extra socket.
+it.each([
+  { repeated: false, close: undefined },
+  { repeated: true, close: undefined },
+  { repeated: false, close: 'on-rejection' as const },
+  { repeated: false, close: 'on-resend' as const },
+])('recovers a rejected guide (retry also rejected: $repeated; socket closes: $close)', async ({ repeated, close }) => {
+  const f = await fixture('openai-realtime', undefined, attempt => repeated || attempt === 1, close);
   const connection = f.deps.realtimeConnection();
-  const oldGuide = {
-    voices: [{ id: 'Cherry', name: 'Cherry' }],
-    defaultVoice: 'Cherry',
-    speed: { min: 0.5, max: 2, default: 1 },
-    tools: { supported: true },
-    inputTranscription: { supported: false },
-  };
-  let guide: RealtimeConnection['realtimeVoice'] = oldGuide;
+  let guide: RealtimeConnection['realtimeVoice'] = guidedVoice;
   f.deps.realtimeConnection = () => ({ ...connection, realtimeVoice: guide });
   f.deps.refreshRealtimeGuides.mockImplementation(async () => {
+    if (close === 'on-rejection') await f.rejectedSocketClosed;
     guide = {
       voices: [{ id: 'Ethan', name: 'Ethan' }],
-      defaultVoice: 'Ethan',
+      defaultVoiceId: 'Ethan',
       tools: { supported: false },
       inputTranscription: { supported: false },
     };
@@ -1021,11 +1055,13 @@ it.each([false, true])('refreshes/re-dials at most once for a stale guide (retry
   const start = f.service.start(1, {
     ...f.selection, providerId: 'xd', agent: undefined, modelId: 'cindy/realtime-beta', voice: 'Cherry', speed: 2,
   });
-  if (repeated) await expect(start).rejects.toThrow('realtime_guide_outdated');
+  if (repeated || close === 'on-resend') await expect(start).rejects.toThrow('realtime_guide_outdated');
   else await expect(start).resolves.toEqual({ callId: f.selection.callId });
   expect(f.deps.refreshRealtimeGuides).toHaveBeenCalledOnce();
+  expect(f.connectionCount).toBe(close === 'on-rejection' ? 2 : 1);
   const updates = f.received.filter(e => e.type === 'session.update');
   expect(updates).toHaveLength(2);
+  expect(updates[0].event_id).not.toBe(updates[1].event_id);
   expect(updates[0].session.audio.output).toMatchObject({ voice: 'Cherry', speed: 2 });
   expect(updates[0].session.tools[0].name).toBe('handoff_task');
   expect(updates[0].session.audio.input).not.toHaveProperty('transcription');
@@ -1034,61 +1070,68 @@ it.each([false, true])('refreshes/re-dials at most once for a stale guide (retry
   expect(updates[1].session).not.toHaveProperty('tools');
 });
 
-// Loopback integration: a negotiated rejection after the call is active uses the
-// same one-retry budget as initial setup and signals a terminal connection error.
-it('refreshes an active call once, with the same call ID, and surfaces a second rejection', async () => {
+// Loopback integration: after readiness, reapply the guide without replacing the
+// call or tearing down its transport, then surface a second correlated rejection.
+it('retains the active socket and call ID during guide recovery', async () => {
   const f = await fixture('openai-realtime');
   const connection = f.deps.realtimeConnection();
-  f.deps.realtimeConnection = () => ({
-    ...connection,
-    realtimeVoice: {
-      voices: [{ id: 'Cherry', name: 'Cherry' }], defaultVoice: 'Cherry',
-      tools: { supported: true }, inputTranscription: { supported: false },
-    },
-  });
+  f.deps.realtimeConnection = () => ({ ...connection, realtimeVoice: { ...guidedVoice, speed: undefined } });
   const selection = { ...f.selection, providerId: 'xd', agent: undefined, modelId: 'cindy/realtime-beta-pro' };
   await f.service.start(1, selection);
-  const reconnected = Promise.withResolvers<void>();
   const terminal = Promise.withResolvers<void>();
   f.deps.emit.mockImplementation((_sender, message) => {
     expect(message.callId).toBe(selection.callId);
-    if (message.event.type === 'realtime-reconnected') reconnected.resolve();
+    expect(message.event.type).not.toBe('realtime-reconnecting');
     if (message.event.type === 'error') terminal.resolve();
   });
-  const failure = { type: 'error', error: { code: 'realtime_guide_outdated' } };
-  f.send(failure);
-  await reconnected.promise;
-  f.send(failure);
-  await terminal.promise;
-  expect(f.deps.refreshRealtimeGuides).toHaveBeenCalledOnce();
-  expect(f.received.filter(e => e.type === 'session.update')).toHaveLength(2);
+  f.send(guideError('unrelated-update'));
+  f.send(guideError(f.received[0].event_id));
+  await vi.waitFor(() => expect(f.received).toHaveLength(2));
+  expect(f.connectionCount).toBe(1);
   expect(f.received[1].session.audio.output).toMatchObject({ voice: 'Cherry' });
   expect(f.received[1].session.audio.output).not.toHaveProperty('speed');
+  f.send(guideError(f.received[0].event_id));
+  f.send(guideError(f.received[1].event_id));
+  await terminal.promise;
+  expect(f.deps.refreshRealtimeGuides).toHaveBeenCalledOnce();
 });
 
-// Loopback integration: an audition rejected before audio gets the refreshed
-// route once, while retaining its playback-only lease and avoiding microphone/ASR.
-it('previews the refreshed native voice without inheriting an unsupported speed', async () => {
-  const f = await fixture('openai-realtime', undefined, attempt => attempt === 1);
+// Loopback integration: an audition rejected before audio updates on the
+// same socket; if it closes first, a rejected redial must not refresh again.
+it.each([false, true])('previews a refreshed native voice (rejected redial: %s)', async (redialRejected) => {
+  const f = await fixture(
+    'openai-realtime', undefined, attempt => attempt === 1 || redialRejected,
+    redialRejected ? 'on-rejection' : undefined,
+  );
   const connection = f.deps.realtimeConnection();
   let voice = 'Cherry';
   f.deps.realtimeConnection = () => ({
     ...connection, realtimeVoice: {
-      voices: [{ id: voice, name: voice }], defaultVoice: voice,
+      voices: [{ id: voice, name: voice }], defaultVoiceId: voice,
       tools: { supported: true }, inputTranscription: { supported: false },
     },
   });
-  f.deps.refreshRealtimeGuides.mockImplementation(async () => { voice = 'Serena'; });
+  f.deps.refreshRealtimeGuides.mockImplementation(async () => {
+    if (redialRejected) await f.rejectedSocketClosed;
+    voice = 'Serena';
+  });
   const started = f.service.startPreview(1, {
     ...f.selection, providerId: 'xd', agent: undefined, modelId: 'cindy/realtime-beta-pro',
     previewId: 'guided-preview', text: 'Preview', voice: 'Cherry', speed: 1.2,
   });
-  await vi.waitFor(() => expect(f.received.at(-1)?.type).toBe('response.create'));
-  f.send({ type: 'response.output_audio.delta', delta: 'AQI=' });
-  await expect(started).resolves.toEqual({ sampleRate: 24000 });
+  if (redialRejected) {
+    await expect(started).rejects.toThrow('realtime_guide_outdated');
+  } else {
+    await vi.waitFor(() => expect(f.received.at(-1)?.type).toBe('response.create'));
+    f.send({ type: 'response.output_audio.delta', delta: 'AQI=' });
+    await expect(started).resolves.toEqual({ sampleRate: 24000 });
+  }
   const updates = f.received.filter(e => e.type === 'session.update');
   expect(updates.map(e => e.session.audio.output.voice)).toEqual(['Cherry', 'Serena']);
+  expect(updates[1].event_id).toEqual(expect.any(String));
+  expect(updates[1].event_id).not.toBe(updates[0].event_id);
   expect(updates[1].session.audio.output).not.toHaveProperty('speed');
+  expect(f.connectionCount).toBe(redialRejected ? 2 : 1);
   expect(f.deps.refreshRealtimeGuides).toHaveBeenCalledOnce();
   expect(f.deps.createProvider).not.toHaveBeenCalled();
 });

@@ -1273,7 +1273,7 @@ describe('V6 interface contract', () => {
 it('keeps negotiated realtime guides and ignores an invalid guide without rejecting the V5 list', () => {
   const realtimeVoice = {
     voices: [{ id: 'Cherry', name: 'Cherry', gender: 'female' }, { id: 'Ethan', name: 'Ethan', language: 'zh' }],
-    defaultVoice: 'Ethan',
+    defaultVoiceId: 'Ethan',
     speed: { min: 0.5, max: 2, default: 1 },
     tools: { supported: true },
     inputTranscription: { supported: false },
@@ -1284,11 +1284,15 @@ it('keeps negotiated realtime guides and ignores an invalid guide without reject
   const result = parseListModelsResponse({
     schemaVersion: 5, accountTier: 'not_applicable', models: [
       { ...beta, realtimeVoice },
-      { ...beta, id: 'cindy/realtime-beta-pro', realtimeVoice: withoutSpeed },
-      { ...beta, id: 'cindy/realtime', realtimeVoice: { ...realtimeVoice, defaultVoice: 'missing' } },
+      { ...beta, id: 'cindy/realtime-beta-pro', realtimeVoice: withoutSpeed,
+        availability: 'requires_payment', outputCostPerAudioToken: 0.002 },
+      { ...beta, id: 'cindy/realtime', realtimeVoice: { ...realtimeVoice, defaultVoiceId: 'missing' } },
     ],
   });
   expect(result.ok).toBe(true);
   if (!result.ok) throw new Error(result.error);
   expect(result.value.models.map(model => model.realtimeVoice)).toEqual([realtimeVoice, withoutSpeed, undefined]);
+  expect(result.value.models[1]).toMatchObject({
+    availability: 'requires_payment', outputCostPerAudioToken: 0.002,
+  });
 });

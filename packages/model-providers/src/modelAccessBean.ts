@@ -323,7 +323,7 @@ interface ModelCatalogAgentOverride extends Omit<
 
 export interface RealtimeVoiceGuide {
   voices: { id: string; name: string; language?: string; gender?: string }[];
-  defaultVoice: string;
+  defaultVoiceId: string;
   speed?: { min: number; max: number; default: number };
   tools: { supported: boolean };
   inputTranscription: { supported: boolean };

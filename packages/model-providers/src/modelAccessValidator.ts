@@ -818,8 +818,8 @@ function parseRealtimeVoiceGuide(value: unknown): RealtimeVoiceGuide | undefined
     ids.add(id);
     voices.push({ id, name, ...(label(language) ? { language } : {}), ...(label(gender) ? { gender } : {}) });
   }
-  const { defaultVoice, speed } = value;
-  if (typeof defaultVoice !== "string" || !ids.has(defaultVoice)) return;
+  const { defaultVoiceId, speed } = value;
+  if (typeof defaultVoiceId !== "string" || !ids.has(defaultVoiceId)) return;
   let parsedSpeed: RealtimeVoiceGuide["speed"];
   if (speed !== undefined) {
     if (!isPlainObject(speed)) return;
@@ -830,7 +830,7 @@ function parseRealtimeVoiceGuide(value: unknown): RealtimeVoiceGuide | undefined
     parsedSpeed = { min, max, default: defaultSpeed };
   }
   return {
-    voices, defaultVoice, ...(parsedSpeed ? { speed: parsedSpeed } : {}),
+    voices, defaultVoiceId, ...(parsedSpeed ? { speed: parsedSpeed } : {}),
     tools: { supported: value.tools.supported },
     inputTranscription: { supported: value.inputTranscription.supported },
   };

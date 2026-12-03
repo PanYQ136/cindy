@@ -1,5 +1,7 @@
-import { REALTIME_GUIDE_OUTDATED, RealtimeGuideOutdatedError, RealtimeProtocolAdapter } from './realtimeProtocol.js';
-import type WebSocket from 'ws';
+import { RealtimeProtocolAdapter } from './realtimeProtocol.js';
+import { RealtimeGuideUpdate } from './realtimeGuideUpdate.js';
+import type { RealtimeVoiceGuide } from '@cindy/model-providers';
+import WebSocket from 'ws';
 import type { RealtimeConnection } from './realtimeModels.js';
 import { connectRealtimeSocket } from './realtimeSocket.js';
 import { SpeechError } from './speechError.js';
@@ -13,11 +15,13 @@ export class RealtimeVoicePreview {
   private socket?: WebSocket;
   private reader?: ReadableStreamDefaultReader<ArrayBuffer>;
   private first?: ArrayBuffer;
+  private guideUpdate?: RealtimeGuideUpdate;
 
   constructor(
     private readonly binding: RealtimeConnection,
     private readonly model: string,
     private readonly assertCurrent: () => void,
+    private readonly refreshGuide?: () => Promise<RealtimeVoiceGuide>,
   ) {}
 
   async start({ voice, speed, text }: { voice: string; speed?: number; text: string }) {
@@ -28,17 +32,14 @@ export class RealtimeVoicePreview {
     let requested = false;
     let ended = false;
     let retriedWithoutSpeed = false;
-    const guide = this.binding.realtimeVoice;
-    const selected = applyRealtimeVoiceGuide({ voice, ...(speed !== undefined ? { speed } : {}) }, guide);
-    voice = selected.voice;
-    const requestedSpeed = guide
-      ? selected.speed ?? guide.speed?.default
-      : this.binding.protocol === 'openai-realtime' ? (speed ?? DEFAULT_OPENAI_REALTIME_SPEED) : undefined;
+    let guide = this.binding.realtimeVoice;
+    let requestedSpeed: number | undefined;
     const stream = new ReadableStream<ArrayBuffer>({
       start: (controller) => {
         const finish = (error?: Error) => {
           if (ended) return;
           ended = true;
+          this.guideUpdate?.stop();
           if (error) controller.error(error);
           else controller.close();
           socket.terminate();
@@ -47,19 +48,42 @@ export class RealtimeVoicePreview {
           this.assertCurrent();
           socket.send(adapter.encode(event));
         };
-        socket.on('error', () => finish(new SpeechError('request')));
-        socket.on('close', () => finish(new SpeechError('request')));
+        const sendUpdate = (omitSpeed = false) => {
+          const selected = applyRealtimeVoiceGuide({ voice, ...(speed !== undefined ? { speed } : {}) }, guide);
+          requestedSpeed = omitSpeed ? undefined : guide
+            ? selected.speed ?? guide.speed?.default
+            : this.binding.protocol === 'openai-realtime' ? selected.speed ?? DEFAULT_OPENAI_REALTIME_SPEED : undefined;
+          const update = adapter.start({
+            kind: 'preview',
+            model: this.model,
+            voice: selected.voice,
+            ...(guide && { realtimeVoice: guide }),
+            ...(requestedSpeed !== undefined ? { speed: requestedSpeed } : {}),
+          });
+          send(this.guideUpdate?.tag(update) ?? update);
+        };
+        if (this.refreshGuide) {
+          this.guideUpdate = new RealtimeGuideUpdate({
+            refresh: this.refreshGuide,
+            resend: next => {
+              if (socket.readyState !== WebSocket.OPEN) return false;
+              guide = next;
+              sendUpdate();
+              return true;
+            },
+            fail: finish,
+          });
+        }
+        const disconnected = (code?: number) => {
+          const guideError = !requested && socket.readyState !== WebSocket.OPEN
+            ? this.guideUpdate?.disconnected(code) : undefined;
+          finish(guideError ?? new SpeechError('request'));
+        };
+        socket.on('error', () => disconnected());
+        socket.on('close', disconnected);
         socket.once('open', () => {
           try {
-            send(
-              adapter.start({
-                kind: 'preview',
-                model: this.model,
-                voice,
-                ...(guide && { realtimeVoice: guide }),
-                ...(requestedSpeed !== undefined ? { speed: requestedSpeed } : {}),
-              }),
-            );
+            sendUpdate();
           } catch {
             finish(new SpeechError('unavailable'));
           }
@@ -69,7 +93,9 @@ export class RealtimeVoicePreview {
           try {
             this.assertCurrent();
             const event = adapter.decode(raw.toString());
+            if (!requested && this.guideUpdate?.handleError(event)) return;
             if (event.type === 'session.updated' && !requested) {
+              this.guideUpdate?.acknowledge();
               requested = true;
               send({
                 type: 'conversation.item.create',
@@ -103,19 +129,16 @@ export class RealtimeVoicePreview {
                   : new SpeechError('request'),
               );
             } else if (event.type === 'error') {
-              if (event.error?.code === REALTIME_GUIDE_OUTDATED && guide) {
-                finish(new RealtimeGuideOutdatedError());
-                return;
-              }
               if (
                 !requested &&
+                !this.guideUpdate?.attempted &&
                 requestedSpeed !== undefined &&
                 !retriedWithoutSpeed &&
                 (event.error?.type === 'invalid_request_error' ||
                   String(event.error?.param ?? '').includes('speed'))
               ) {
                 retriedWithoutSpeed = true;
-                send(adapter.start({ kind: 'preview', model: this.model, voice, realtimeVoice: guide }));
+                sendUpdate(true);
                 return;
               }
               finish(new SpeechError('request'));
@@ -127,6 +150,7 @@ export class RealtimeVoicePreview {
       },
       cancel: () => {
         ended = true;
+        this.guideUpdate?.stop();
         socket.terminate();
       },
     });
@@ -153,6 +177,7 @@ export class RealtimeVoicePreview {
 
   cancel() {
     this.first = undefined;
+    this.guideUpdate?.stop();
     void this.reader?.cancel().catch(() => undefined);
     this.socket?.terminate();
   }
