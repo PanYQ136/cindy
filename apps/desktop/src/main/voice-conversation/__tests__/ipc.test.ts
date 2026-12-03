@@ -26,6 +26,7 @@ vi.mock('../../security/trustedAppRenderer.js', () => ({
 }));
 vi.mock('../../cindy-brain/index.js', () => ({ hasEnabledGhostAssistantHook: () => false }));
 vi.mock('../../maker-host/active-catalog.js', () => ({
+  getXdGatewayModels: () => h.catalog,
   getActiveCatalog: () => h.catalog ?? ({
     providers: [
       {
@@ -328,7 +329,10 @@ it('lists, validates and persists Cindy AI Gateway realtime selections over IPC 
       {
         id: 'xd',
         name: 'Cindy AI',
-        audioModels: [],
+        audioModels: ['cindy/realtime', 'cindy/realtime-pro'].map(id => ({
+          id, name: id, mode: 'realtime', availability: 'available',
+          modalities: { input: ['text', 'audio'], output: ['text', 'audio'] },
+        })),
       } as unknown as Catalog['providers'][number],
     ],
   };
@@ -386,26 +390,10 @@ it('lists, validates and persists Cindy AI Gateway realtime selections over IPC 
     ],
   };
   const listed = await call('realtime-models');
-  expect(listed).toEqual([
-    expect.objectContaining({
-      id: 'cindy/realtime',
-      providerId: 'xd',
-      protocol: 'openai-realtime',
-      protocolLocked: true,
-    }),
-    expect.objectContaining({
-      id: 'cindy/realtime-pro',
-      providerId: 'xd',
-      protocol: 'openai-realtime',
-      protocolLocked: true,
-    }),
-    expect.objectContaining({
-      id: 'gpt-realtime-mini',
-      providerId: 'xd',
-      protocol: 'openai-realtime',
-      protocolLocked: true,
-    }),
-  ]);
+  expect(listed).toEqual([expect.objectContaining({
+    id: 'gpt-realtime-mini', providerId: 'xd', protocol: 'openai-realtime', protocolLocked: true,
+  })]);
+  await expect(call('set-realtime-preference', 'buddy', aliasSelection)).rejects.toThrow('PRECONDITION_FAILED');
   expect(JSON.stringify(listed)).not.toContain('test-key');
   const gatewaySelection = {
     mode: 'realtime',

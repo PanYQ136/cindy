@@ -1,6 +1,6 @@
 import { RealtimeProtocolAdapter } from './realtimeProtocol.js';
 import { RealtimeGuideUpdate } from './realtimeGuideUpdate.js';
-import type { RealtimeVoiceGuide } from '@cindy/model-providers';
+import type { RealtimeVoiceGuide } from '../../shared/realtimeVoice.js';
 import WebSocket from 'ws';
 import type { RealtimeConnection } from './realtimeModels.js';
 import { connectRealtimeSocket } from './realtimeSocket.js';
@@ -22,6 +22,7 @@ export class RealtimeVoicePreview {
     private readonly model: string,
     private readonly assertCurrent: () => void,
     private readonly refreshGuide?: () => Promise<RealtimeVoiceGuide>,
+    private readonly gateway = false,
   ) {}
 
   async start({ voice, speed, text }: { voice: string; speed?: number; text: string }) {
@@ -52,11 +53,11 @@ export class RealtimeVoicePreview {
           const selected = applyRealtimeVoiceGuide({ voice, ...(speed !== undefined ? { speed } : {}) }, guide);
           requestedSpeed = omitSpeed ? undefined : guide
             ? selected.speed ?? guide.speed?.default
-            : this.binding.protocol === 'openai-realtime' ? selected.speed ?? DEFAULT_OPENAI_REALTIME_SPEED : undefined;
+            : !this.gateway && this.binding.protocol === 'openai-realtime' ? selected.speed ?? DEFAULT_OPENAI_REALTIME_SPEED : undefined;
           const update = adapter.start({
             kind: 'preview',
             model: this.model,
-            voice: selected.voice,
+            voice: this.gateway && !guide ? undefined : selected.voice,
             ...(guide && { realtimeVoice: guide }),
             ...(requestedSpeed !== undefined ? { speed: requestedSpeed } : {}),
           });

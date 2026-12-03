@@ -5,8 +5,6 @@ import {
   type RemoteVoiceCallPushPayload,
 } from '@cindy/device-link';
 import {
-  CINDY_REALTIME_MODEL_ID,
-  CINDY_REALTIME_PRO_MODEL_ID,
   type RealtimeVoiceModel,
   type RealtimeVoiceSelection,
 } from '../../../shared/realtimeVoice.js';
@@ -17,14 +15,13 @@ import { VoiceConversationService } from '../service.js';
 
 function gatewayModel(): RealtimeVoiceModel {
   return {
-    id: CINDY_REALTIME_MODEL_ID,
+    id: 'cindy/realtime',
     name: 'Cindy Realtime',
     providerId: 'xd',
     providerName: 'Cindy AI',
     protocol: 'openai-realtime',
     protocolLocked: true,
     pickerVisible: true,
-    legacyGatewayTier: 'standard',
   };
 }
 
@@ -78,7 +75,7 @@ describe('RemoteVoiceCallBridge', () => {
       });
     });
     return {
-      url: `ws://127.0.0.1:${addr.port}/v1/realtime?model=${CINDY_REALTIME_MODEL_ID}`,
+      url: `ws://127.0.0.1:${addr.port}/v1/realtime?model=cindy/realtime`,
       received,
       sendToClient: (event: Record<string, unknown>) => peer?.send(JSON.stringify(event)),
     };
@@ -91,9 +88,9 @@ describe('RemoteVoiceCallBridge', () => {
       selection: {
         mode: 'realtime',
         providerId: 'xd',
-        modelId: CINDY_REALTIME_MODEL_ID,
+        modelId: 'cindy/realtime',
         protocol: 'openai-realtime',
-        voice: 'marin',
+        voice: '',
       },
       modelName: 'Cindy Realtime',
     });
@@ -105,7 +102,7 @@ describe('RemoteVoiceCallBridge', () => {
         realtimeSelection: {
           mode: 'realtime',
           providerId: 'xd',
-          modelId: CINDY_REALTIME_MODEL_ID,
+          modelId: 'cindy/realtime',
           protocol: 'openai-realtime',
           voice: 'coral',
         },
@@ -175,7 +172,7 @@ describe('RemoteVoiceCallBridge', () => {
       { op: 'probe', botId: 'bot-1', sessionId: 'sess-1' },
       sendPush,
     );
-    expect(probe).toMatchObject({ available: true, modelName: 'Cindy Realtime', voice: 'marin' });
+    expect(probe).toMatchObject({ available: true, modelName: 'Cindy Realtime', voice: 'default' });
 
     const started = await bridge.handleInvoke(
       'mobile-1',
@@ -187,7 +184,7 @@ describe('RemoteVoiceCallBridge', () => {
       inputGeneration: 0,
       protocol: 'openai-realtime',
       modelName: 'Cindy Realtime',
-      voice: 'marin',
+      voice: 'default',
     });
     // Remote calls must skip Desktop's local speaker gate (Mobile filters locally).
     expect(createAudioGate).not.toHaveBeenCalled();
@@ -303,7 +300,7 @@ describe('RemoteVoiceCallBridge', () => {
 
   it('reads and updates remote realtime voice settings across Cindy AI tiers and BYOK models', async () => {
     const proModel: RealtimeVoiceModel = {
-      id: CINDY_REALTIME_PRO_MODEL_ID,
+      id: 'cindy/realtime-pro',
       name: 'Cindy Realtime Pro',
       providerId: 'xd',
       providerName: 'Cindy AI',
@@ -361,18 +358,18 @@ describe('RemoteVoiceCallBridge', () => {
       resolvedDefault: RealtimeVoiceSelection | null;
     };
     expect(initial.models.map((m) => m.id)).toEqual([
-      CINDY_REALTIME_MODEL_ID,
-      CINDY_REALTIME_PRO_MODEL_ID,
+      'cindy/realtime',
+      'cindy/realtime-pro',
       'gpt-realtime-2',
     ]);
-    expect(initial.models[0]!.systemVoices.map((v) => v.id)).toContain('marin');
+    expect(initial.models[0]!.systemVoices).toEqual([]);
     expect(initial.selection).toBeNull();
-    expect(initial.resolvedDefault?.modelId).toBe(CINDY_REALTIME_MODEL_ID);
+    expect(initial.resolvedDefault?.modelId).toBe('cindy/realtime');
 
     const proChoice: RealtimeVoiceSelection = {
       mode: 'realtime',
       providerId: 'xd',
-      modelId: CINDY_REALTIME_PRO_MODEL_ID,
+      modelId: 'cindy/realtime-pro',
       protocol: 'openai-realtime',
       voice: 'cedar',
     };

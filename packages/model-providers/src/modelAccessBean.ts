@@ -321,17 +321,7 @@ interface ModelCatalogAgentOverride extends Omit<
   defaultEffort?: ModelEffort | null;
 }
 
-export interface RealtimeVoiceGuide {
-  voices: { id: string; name: string; language?: string; gender?: string }[];
-  defaultVoiceId: string;
-  speed?: { min: number; max: number; default: number };
-  tools: { supported: boolean };
-  inputTranscription: { supported: boolean };
-}
-
 interface ModelCatalogEntryBase extends ModelPricing {
-  /** Negotiated V5 account metadata; not inherited from the public Registry. */
-  realtimeVoice?: RealtimeVoiceGuide;
   displayPricing?: ModelDisplayPricing;
   id: string;
   mode?: string;

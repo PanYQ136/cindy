@@ -100,6 +100,19 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
       unsubscribe();
     };
   }, [botId, api]);
+  // An unopened/unselected model does not need its guide. A new account or
+  // provider snapshot reloads settings and therefore the selected guide.
+  const guideModelId = selection?.providerId === 'xd' ? selection.modelId : undefined;
+  useEffect(() => {
+    if (!guideModelId || loading || !api.realtimeModels) return;
+    const epoch = version.current;
+    const owner = getDataOwnerGeneration();
+    let cancelled = false;
+    void api.realtimeModels(guideModelId).then(list => {
+      if (!cancelled && epoch === version.current && owner === getDataOwnerGeneration()) setModels(list);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [api, guideModelId, loading]);
   const selectedModel = models.find(
     (m) => selection && voiceModelKey(m) === voiceModelKey(selection),
   );
@@ -156,23 +169,17 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
   };
   if (!api.realtimeModels || !api.setRealtimePreference) return children(false, false);
   const chooseRoute = (next: RealtimeVoiceSelection, protocolConfirmed: boolean) => {
-    if (protocolConfirmed && next.voice) void save(next);
+    if (protocolConfirmed && (next.voice || next.providerId === 'xd')) void save(next);
     else setSelection(next);
   };
   const hideSpeech = loading || (!!selection && !readAloudOpen);
-  const modelLabel = (model: Pick<RealtimeVoiceModel, 'name' | 'providerId' | 'providerName' | 'legacyGatewayTier'>) => {
-    const name = model.legacyGatewayTier === 'standard'
-      ? t('bots.voiceMode.realtime.title')
-      : model.legacyGatewayTier === 'pro'
-        ? t('bots.voiceMode.realtime.proTitle')
-        : model.name;
-    return [name, providerDisplayName({ id: model.providerId, name: model.providerName }, t)]
+  const modelLabel = (model: Pick<RealtimeVoiceModel, 'name' | 'providerId' | 'providerName'>) =>
+    [model.name, providerDisplayName({ id: model.providerId, name: model.providerName }, t)]
       .filter(Boolean)
       .join(' · ');
-  };
   const guide = selectedModel?.realtimeVoice;
   const effectiveSelection = selection && applyRealtimeVoiceGuide(selection, guide);
-  const speedRange = guide ? guide.speed : selection ? realtimeSpeedRange(selection.protocol) : null;
+  const speedRange = selection?.providerId === 'xd' ? guide?.speed : selection ? realtimeSpeedRange(selection.protocol) : null;
   const selectedSpeed = speedDraft ?? effectiveSelection?.speed ?? guide?.speed?.default ?? DEFAULT_OPENAI_REALTIME_SPEED;
   const speedLabel = (value: number) =>
     t('bots.voiceMode.speedValue', { speed: value.toFixed(2).replace(/0$/, '') });
@@ -228,17 +235,12 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
                   protocol,
                   voice: model.realtimeVoice
                     ? applyRealtimeVoiceGuide({ voice: selection?.voice ?? '' }, model.realtimeVoice).voice
-                    : (model.systemVoices ?? realtimeSystemVoices(protocol, model.id))[0]?.id ?? '',
+                    : model.providerId === 'xd' ? '' : (model.systemVoices ?? realtimeSystemVoices(protocol, model.id))[0]?.id ?? '',
                 }, !!model.protocol);
               }}
             />
           )}
         </FormField>
-        {selectedModel?.legacyGatewayTier === 'pro' && (
-          <p className="text-12 leading-relaxed text-[var(--text-secondary)]">
-            {t('bots.voiceMode.realtime.proCostHint')}
-          </p>
-        )}
         {selection && (
           <div className="flex flex-wrap items-start gap-3">
             {!selectedModel?.protocolLocked && (
@@ -272,7 +274,7 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
                 )}
               </FormField>
             )}
-            <RealtimeVoicePicker key={JSON.stringify([voiceModelKey(selection), selection.protocol])}
+            {(selection.providerId !== 'xd' || guide) && <RealtimeVoicePicker key={JSON.stringify([voiceModelKey(selection), selection.protocol])}
               preview={preview} previewDisabled={previewDisabled || !selectedModel || loading || saving}
               manualInput={manualInput} model={selectedModel}
               selection={speedRange && speedDraft !== undefined
@@ -280,7 +282,7 @@ export function RealtimeVoiceSettings({ botId, disabled, preview, previewDisable
                 : effectiveSelection!}
               disabled={disabled || saving || !selectedModel}
               onSelect={(voice) => void save({ ...effectiveSelection!, voice })}
-            />
+            />}
           </div>
         )}
         {selection && speedRange && selectedModel && (

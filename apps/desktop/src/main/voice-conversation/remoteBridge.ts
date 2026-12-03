@@ -60,6 +60,7 @@ export type RemoteVoiceCallBridgeDeps = {
     selection: RealtimeVoiceSelection | null,
   ): Promise<VoiceConversationPreference>;
   waitForCatalogReady?(): Promise<void>;
+  prepareRealtime?(selection: RealtimeVoiceSelection): Promise<void>;
   realtimeModels(): RealtimeVoiceModel[];
   idleTimeoutMs?: number;
   log?: Pick<Logger, 'debug' | 'info' | 'warn'>;
@@ -71,7 +72,7 @@ function toRemoteModelOption(model: RealtimeVoiceModel): RemoteVoiceCallModelOpt
   const systemVoices =
     model.systemVoices && model.systemVoices.length > 0
       ? model.systemVoices.map((v) => ({ id: v.id, name: v.name }))
-      : realtimeSystemVoices(protocol, model.id).map((v) => ({ id: v.id, name: v.name }));
+      : model.providerId === 'xd' ? [] : realtimeSystemVoices(protocol, model.id).map((v) => ({ id: v.id, name: v.name }));
   return {
     id: model.id,
     name: model.name,
@@ -97,7 +98,7 @@ function toRemoteSelection(
     providerId: selection.providerId,
     ...(selection.agent ? { agent: selection.agent } : {}),
     modelId: selection.modelId,
-    voice: selection.voice,
+    voice: selection.voice || 'default',
     protocol: selection.protocol,
     ...(selection.speed !== undefined ? { speed: selection.speed } : {}),
   };
@@ -121,19 +122,13 @@ export function resolveRemoteRealtimeSelection(
     }
     return null;
   }
-  const legacyDefault = models.find(
-    (m) => m.providerId === 'xd' && m.legacyGatewayTier === 'standard',
-  );
-  const candidate =
-    legacyDefault ??
-    models.find((m) => m.pickerVisible !== false && m.protocol !== undefined);
+  const candidate = models.find((m) => m.pickerVisible !== false && m.protocol !== undefined);
   if (!candidate) return null;
   const protocol = candidate.protocol ?? 'openai-realtime';
   const voice =
     candidate.realtimeVoice?.defaultVoiceId ??
-    candidate.systemVoices?.[0]?.id ??
-    realtimeSystemVoices(protocol, candidate.id)[0]?.id ??
-    'alloy';
+    (candidate.providerId === 'xd' ? '' : candidate.systemVoices?.[0]?.id ??
+      realtimeSystemVoices(protocol, candidate.id)[0]?.id ?? 'alloy');
   return {
     selection: {
       mode: 'realtime',
@@ -305,8 +300,14 @@ export class RemoteVoiceCallBridge {
         }
         await this.deps.waitForCatalogReady?.();
         if (this.deps.isChangingAccount()) throw new Error('changing_account');
-        const models = this.deps.realtimeModels();
+        let models = this.deps.realtimeModels();
         const pref = this.deps.readPreference(req.botId);
+        const selected = resolveRemoteRealtimeSelection(pref, models)?.selection;
+        if (selected?.providerId === 'xd') {
+          await this.deps.prepareRealtime?.(selected);
+          if (this.deps.isChangingAccount()) throw new Error('changing_account');
+          models = this.deps.realtimeModels();
+        }
         const resolved = resolveRemoteRealtimeSelection(
           { ...pref, realtimeSelection: undefined },
           models,
@@ -330,7 +331,13 @@ export class RemoteVoiceCallBridge {
           req.selection === null ? null : normalizeRealtimeVoiceSelection(req.selection);
         if (normalized === undefined) throw new Error('invalid_request');
         const updated = await this.deps.writeRealtimePreference(req.botId, normalized);
-        const models = this.deps.realtimeModels();
+        let models = this.deps.realtimeModels();
+        const selected = resolveRemoteRealtimeSelection(updated, models)?.selection;
+        if (selected?.providerId === 'xd') {
+          await this.deps.prepareRealtime?.(selected);
+          if (this.deps.isChangingAccount()) throw new Error('changing_account');
+          models = this.deps.realtimeModels();
+        }
         const resolved = resolveRemoteRealtimeSelection(
           { ...updated, realtimeSelection: undefined },
           models,
@@ -365,7 +372,7 @@ export class RemoteVoiceCallBridge {
         return {
           available: true,
           modelName: resolved.modelName,
-          voice: resolved.selection.voice,
+          voice: resolved.selection.voice || 'default',
           protocol: resolved.selection.protocol,
         } satisfies RemoteVoiceCallProbeResult;
       }
@@ -413,7 +420,7 @@ export class RemoteVoiceCallBridge {
             inputGeneration: 0,
             protocol: resolved.selection.protocol ?? 'openai-realtime',
             modelName: resolved.modelName,
-            voice: resolved.selection.voice,
+            voice: resolved.selection.voice || 'default',
           } satisfies RemoteVoiceCallStartResult;
         } catch (error) {
           this.clearActive(call);

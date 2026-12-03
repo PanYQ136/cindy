@@ -215,7 +215,7 @@ export default {
       const picker = page.getByRole('button', { name: await ui.t('bots.voiceMode.realtime.callVoice'), exact: true });
       const slider = page.getByRole('slider', { name: await ui.t('bots.voiceMode.speed') });
       await callMode.click();
-      await page.getByRole('option', { name: /^Cindy Realtime Beta ·/ }).click();
+      await page.getByRole('option', { name: /^Directory Voice ·/ }).click();
       await page.waitForFunction(() => window.__uiPage.ctx.data.savedRealtime?.voice === 'Cherry');
       assert.equal(await slider.getAttribute('aria-valuemin'), '0.5');
       assert.equal(await slider.getAttribute('aria-valuemax'), '2');
@@ -228,15 +228,15 @@ export default {
       await cherryPreview.click();
       await page.waitForFunction(() => window.__uiPage.ctx.data.previewRequests.some(r => r.voice === 'Cherry' && r.speed === 2));
       await page.keyboard.press('Escape');
-      await ui.capture('beta-speed');
+      await ui.capture('directory-speed');
       await callMode.click();
-      await page.getByRole('option', { name: /^Cindy Realtime Beta Pro ·/ }).click();
+      await page.getByRole('option', { name: /^Directory Voice Plus ·/ }).click();
       await page.waitForFunction(() => window.__uiPage.ctx.data.savedRealtime?.voice === 'Serena');
       assert.equal(await slider.count(), 0);
       await picker.click();
       await page.getByRole('button', { name: 'Serena Alt', exact: true }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'Cherry', exact: true }).count(), 0);
-      await ui.capture('beta-pro-voices');
+      await ui.capture('directory-plus-voices');
       return;
     }
     if (ui.data.qwenRealtime) {

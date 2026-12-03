@@ -3,7 +3,7 @@ import {
   type RealtimeProtocol,
 } from '../../shared/realtimeVoice.js';
 
-import type { RealtimeVoiceGuide } from '@cindy/model-providers';
+import type { RealtimeVoiceGuide } from '../../shared/realtimeVoice.js';
 
 const PROMPT_ECHO_PUNCTUATION = /[\s,，、.。;；:：!！?？"'`()（）[\]【】\-_/]+/g;
 
@@ -115,7 +115,7 @@ export class RealtimePcmResampler {
 
 type SessionOptions = {
   model: string;
-  voice: string;
+  voice?: string;
   speed?: number;
   realtimeVoice?: RealtimeVoiceGuide;
 } & (
@@ -177,7 +177,7 @@ function sessionUpdate(protocol: RealtimeProtocol, options: SessionOptions) {
           } : { turn_detection: null },
           output: {
             format: { type: 'audio/pcm', rate: 24000 },
-            voice,
+            ...(voice !== undefined && { voice }),
             ...(speed !== undefined ? { speed } : {}),
           },
         },

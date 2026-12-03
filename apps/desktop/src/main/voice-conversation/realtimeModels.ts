@@ -1,3 +1,4 @@
+import type { RealtimeVoiceGuide } from '../../shared/realtimeVoice.js';
 import { GLM_API_BASE, GLM_REALTIME_FLASH, hasGlmFlashDiscovery, isGlmPresetRoute } from '../../shared/glmRealtimeDiscovery.js';
 import { realtimeSocketUrl, realtimeHeaders } from './realtimeProtocol.js';
 import {
@@ -7,15 +8,11 @@ import {
   resolveModelNativeApi,
   type Catalog,
   type ProviderMediaModel,
-  type RealtimeVoiceGuide,
 } from '@cindy/model-providers';
 import {
-  CINDY_REALTIME_MODEL_ID,
-  CINDY_REALTIME_PRO_MODEL_ID,
   isOpenAiConversationalRealtimeModel,
   officialRealtimeProtocol,
   realtimeSystemVoices,
-  realtimeSpeedRange,
   type RealtimeVoiceModel,
   type RealtimeVoiceSelection,
   type RealtimeProtocol,
@@ -104,8 +101,7 @@ function bindings(deps: SpeechCatalogDeps, selection?: RealtimeRoute) {
       const trimmedPath = base.pathname.replace(/\/+$/, '');
       base.pathname = trimmedPath.endsWith('/v1') ? trimmedPath : `${trimmedPath}/v1`;
       const addGatewayBinding = (
-        id: string, name: string, pickerVisible: boolean, realtimeVoice?: RealtimeVoiceGuide,
-        legacyGatewayTier?: RealtimeVoiceModel['legacyGatewayTier'],
+        id: string, name: string, pickerVisible: boolean,
       ) => {
         if (selection && (selection.agent !== undefined || selection.modelId !== id)) return;
         result.push({
@@ -117,48 +113,21 @@ function bindings(deps: SpeechCatalogDeps, selection?: RealtimeRoute) {
             protocol: 'openai-realtime',
             protocolLocked: true,
             pickerVisible,
-            ...(legacyGatewayTier ? { legacyGatewayTier } : {}),
-            ...(realtimeVoice ? { realtimeVoice, systemVoices: realtimeVoice.voices } : {}),
           },
           connection: {
             url: realtimeSocketUrl(base, id, 'openai-realtime'),
             headers: realtimeHeaders(apiKey),
             protocol: 'openai-realtime',
-            ...(realtimeVoice ? { realtimeVoice } : {}),
             diagnostics: {
               provider: 'xd',
-              requestedModel: legacyGatewayTier ? id : publicRealtimeModelId(id),
+              requestedModel: publicRealtimeModelId(id),
               credentialSource: 'gateway',
             },
           },
         });
       };
-      const guided = (provider.audioModels ?? []).filter(
-        (media) => media.mode === 'realtime' && media.realtimeVoice,
-      );
-      if (guided.length) {
-        for (const media of guided) {
-          if (media.availability === 'available' && !media.disabled && !deps.disabled('xd', media.id)) {
-            addGatewayBinding(media.id, media.name, isModelVisible(undefined, media.defaultEnabled), media.realtimeVoice);
-          }
-        }
-        continue;
-      }
-      // Dedicated hidden Gateway aliases (like cindy/auto-review): filtered out of
-      // /api/model-access/models, so expose both standard (mini) and pro (realtime-2)
-      // tiers directly whenever Gateway access is active and neither Cindy AI nor
-      // the alias is disabled.
-      if (!deps.disabled('xd', CINDY_REALTIME_MODEL_ID)) {
-        addGatewayBinding(CINDY_REALTIME_MODEL_ID, 'Cindy Realtime', true, undefined, 'standard');
-      }
-      if (!deps.disabled('xd', CINDY_REALTIME_PRO_MODEL_ID)) {
-        addGatewayBinding(CINDY_REALTIME_PRO_MODEL_ID, 'Cindy Realtime Pro', true, undefined, 'pro');
-      }
       for (const media of provider.audioModels ?? []) {
         if (
-          // The old public catalog cannot grant access to a reserved alias.
-          // Guided routes above need no model ID or namespace check.
-          media.id.startsWith('cindy/') ||
           media.mode !== 'realtime' ||
           media.disabled ||
           deps.disabled('xd', media.id) ||
@@ -172,11 +141,12 @@ function bindings(deps: SpeechCatalogDeps, selection?: RealtimeRoute) {
           continue;
         const declared = nativeProtocol(deps.catalog, 'xd', media);
         if (declared !== undefined && declared !== 'openai-realtime') continue;
-        // Gateway mode=realtime also hosts non-conversational ASR/translation streams
-        // (e.g. qwen3-asr-flash-realtime, fun-asr-realtime-*, volc.seedasr.sauc.duration,
-        // gpt-realtime-whisper). Admit only explicitly declared openai-realtime routes
-        // or known OpenAI conversational realtime IDs.
-        if (declared !== 'openai-realtime' && !isOpenAiConversationalRealtimeModel(media.id, true))
+        // Full-duplex chat rows include text and audio in both directions.
+        // Keep older explicitly supported routes that predate the modality declaration,
+        // without treating plain ASR or audio-only translation as conversation.
+        const conversational = media.modalities?.input.includes('text') &&
+          media.modalities.output.includes('text');
+        if (!conversational && declared !== 'openai-realtime' && !isOpenAiConversationalRealtimeModel(media.id, true))
           continue;
         addGatewayBinding(media.id, media.name, isModelVisible(undefined, media.defaultEnabled));
       }
@@ -287,13 +257,7 @@ export function resolveRealtimeConnection(
     (b) => voiceModelKey(b.model) === voiceModelKey(selection),
   );
   if (!binding?.connection) throw new Error('realtime_model_unavailable');
-  const { connection } = binding;
-  if (selection.providerId === 'xd' && !connection.realtimeVoice && selection.speed !== undefined) {
-    const range = realtimeSpeedRange(connection.protocol);
-    if (!range || selection.speed < range.min || selection.speed > range.max)
-      throw new Error('invalid_realtime_speed');
-  }
-  return connection;
+  return binding.connection;
 }
 
 /** Never move a BYOK credential to another origin or query an arbitrary WS proxy. */

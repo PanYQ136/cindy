@@ -9,8 +9,6 @@ import {
 } from '../realtimeSession.js';
 import { RealtimePcmResampler } from '../realtimeProtocol.js';
 import {
-  CINDY_REALTIME_MODEL_ID,
-  CINDY_TRANSCRIPTION_MODEL_ID,
   type RealtimeProtocol,
   type RealtimeVoiceSelection,
 } from '../../../shared/realtimeVoice.js';
@@ -588,7 +586,7 @@ it('disables upstream input transcription on openai-realtime so local ASR sideca
   const alias = await fixture('openai-realtime', {
     providerId: 'xd',
     agent: undefined,
-    modelId: CINDY_REALTIME_MODEL_ID,
+    modelId: 'cindy/realtime',
   });
   expect(alias.received[0].session.audio.input.transcription).toBeUndefined();
 
@@ -630,7 +628,7 @@ it('configures near_field noise reduction, 850ms VAD, and dispatches handoff_tas
       mode: 'realtime',
       protocol: 'openai-realtime',
       providerId: 'xd',
-      modelId: CINDY_REALTIME_MODEL_ID,
+      modelId: 'cindy/realtime',
       voice: 'marin',
     },
     connection: () => ({ protocol: 'openai-realtime', url: `ws://127.0.0.1:${address.port}`, headers: {} }),
@@ -846,7 +844,7 @@ it('filters hallucinated transcription prompt echoes without dropping normal spe
       mode: 'realtime',
       protocol: 'openai-realtime',
       providerId: 'xd',
-      modelId: CINDY_REALTIME_MODEL_ID,
+      modelId: 'cindy/realtime',
       voice: 'marin',
     },
     connection: () => ({ protocol: 'openai-realtime', url: `ws://127.0.0.1:${address.port}`, headers: {} }),
@@ -917,7 +915,7 @@ it('logs structured privacy-safe disconnect diagnostics and lets onDisconnect ta
         mode: 'realtime',
         protocol: 'openai-realtime',
         providerId: 'xd',
-        modelId: CINDY_REALTIME_MODEL_ID,
+        modelId: 'cindy/realtime',
         voice: 'marin',
       },
       connection: () => ({ protocol: 'openai-realtime', url: `ws://127.0.0.1:${address.port}`, headers: {} }),
@@ -1093,7 +1091,13 @@ it('applies OpenAI realtime speed with graceful proxy fallback and logs connect 
       voice: 'marin',
       speed: 1.25,
     },
-    connection: () => ({ protocol: 'openai-realtime', url: `ws://127.0.0.1:${address.port}`, headers: {} }),
+    connection: () => ({ protocol: 'openai-realtime', url: `ws://127.0.0.1:${address.port}`, headers: {},
+      realtimeVoice: {
+        voices: [{ id: 'marin', name: 'Example' }], defaultVoiceId: 'marin',
+        speed: { min: 0.25, max: 1.5, default: 1 },
+        tools: { supported: true }, inputTranscription: { supported: false },
+      },
+    }),
     assertCurrent: () => {},
     reference: 'Cindy',
     emit: vi.fn(),
@@ -1189,7 +1193,7 @@ it('skips taskProgress while speaker playback is active and supersedes progress 
       mode: 'realtime',
       protocol: 'openai-realtime',
       providerId: 'xd',
-      modelId: CINDY_REALTIME_MODEL_ID,
+      modelId: 'cindy/realtime',
       voice: 'marin',
     },
     connection: () => ({ protocol: 'openai-realtime', url: `ws://127.0.0.1:${address.port}`, headers: {} }),

@@ -19,9 +19,9 @@ if (!crypto.randomUUID) {
 
 function guidedGatewayModels(): RealtimeVoiceModel[] {
   return [
-    { id: 'cindy/realtime-beta', name: 'Cindy Realtime Beta', voice: 'Cherry',
+    { id: 'cindy/realtime', name: 'Directory Voice', voice: 'Cherry',
       speed: { min: 0.5, max: 2, default: 1 } },
-    { id: 'cindy/realtime-beta-pro', name: 'Cindy Realtime Beta Pro', voice: 'Serena' },
+    { id: 'cindy/realtime-pro', name: 'Directory Voice Plus', voice: 'Serena' },
   ].map(({ id, name, voice, speed }) => {
     const voices = [{ id: `${voice}Alt`, name: `${voice} Alt` }, { id: voice, name: voice }];
     return {
@@ -78,7 +78,10 @@ mountPage({
       maker: { refreshBuiltinProviderModels: async () => {} },
       voiceConversation: {
         ...(ctx.data.realtime ? {
-          realtimeModels: async () => ctx.data.guidedRealtime ? guidedGatewayModels() : ctx.data.qwenRealtime ? [{
+          realtimeModels: async (guideModelId?: string) => ctx.data.guidedRealtime
+            ? guidedGatewayModels().map(({ realtimeVoice, systemVoices, ...model }) =>
+              model.id === guideModelId ? { ...model, realtimeVoice, systemVoices } : model)
+            : ctx.data.qwenRealtime ? [{
             id: 'qwen-audio-3.1-realtime-plus', name: 'Qwen 3.1 Plus', providerId: 'bailian', providerName: 'Bailian',
             agent: 'codex' as const, protocol: 'qwen-audio-realtime' as const, protocolLocked: true, hasCustomVoiceCatalog: true,
           }] : [{ id: 'gpt-realtime-2', name: 'gpt-realtime-2', providerId: 'openai-api', providerName: 'OpenAI API', agent: 'codex' as const, protocol: 'openai-realtime' as const, protocolLocked: true }],
@@ -89,6 +92,8 @@ mountPage({
               { source: 'manual', voices: [], customVoicesUnavailable: true };
           },
           setRealtimePreference: async (_bot: string, value: RealtimeVoiceSelection | null) => {
+            if (value?.providerId === 'xd' && !value.voice)
+              value = { ...value, voice: guidedGatewayModels().find(model => model.id === value?.modelId)?.realtimeVoice?.defaultVoiceId ?? '' };
             preference = { ...preference, realtimeSelection: value ?? undefined };
             ctx.data.savedRealtime = value;
             return preference;

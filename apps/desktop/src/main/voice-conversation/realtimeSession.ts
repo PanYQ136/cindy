@@ -7,7 +7,7 @@ import {
   REALTIME_GUIDE_OUTDATED, REALTIME_GUIDE_SOCKET_CLOSED, RealtimeGuideOutdatedError, RealtimeGuideUpdate,
   isRealtimeTerminalClose,
 } from './realtimeGuideUpdate.js';
-import type { RealtimeVoiceGuide } from '@cindy/model-providers';
+import type { RealtimeVoiceGuide } from '../../shared/realtimeVoice.js';
 
 export { isPromptEchoTranscript } from './realtimeProtocol.js';
 import {
@@ -185,6 +185,7 @@ export class RealtimeVoiceSession {
       callId?: string;
       selection: RealtimeVoiceSelection;
       connection(): RealtimeConnection;
+      prepareConnection?(): Promise<void>;
       refreshGuide?(): Promise<RealtimeVoiceGuide>;
       assertCurrent(): void;
       reference: string | NativeVoiceCallReference;
@@ -229,6 +230,11 @@ export class RealtimeVoiceSession {
   async start(): Promise<void> {
     const connectStartedAt = this.now();
     this.startedAt = connectStartedAt;
+    if (this.deps.prepareConnection) {
+      await this.deps.prepareConnection();
+      this.deps.assertCurrent();
+      if (this.stopped) throw new Error('call_ended');
+    }
     const binding = this.deps.connection();
     this.adapter = new RealtimeProtocolAdapter(binding.protocol);
     this.routeDiagnostics = binding.diagnostics;
@@ -250,6 +256,7 @@ export class RealtimeVoiceSession {
       throw new Error('call_ended');
     }
     let guide = binding.realtimeVoice;
+    const gateway = this.deps.selection.providerId === 'xd';
     let pendingToolsSupported = true;
     let retriedWithoutSpeed = false;
     let socketOpenedAt = this.now();
@@ -258,12 +265,12 @@ export class RealtimeVoiceSession {
       pendingToolsSupported = guide?.tools.supported !== false;
       const speed = omitSpeed ? undefined : guide
         ? selected.speed ?? guide.speed?.default
-        : binding.protocol === 'openai-realtime' ? selected.speed ?? DEFAULT_OPENAI_REALTIME_SPEED : undefined;
+        : !gateway && binding.protocol === 'openai-realtime' ? selected.speed ?? DEFAULT_OPENAI_REALTIME_SPEED : undefined;
       this.appliedSpeed = speed;
       const update = this.adapter.start({
         kind: 'call',
         model: this.deps.selection.modelId,
-        voice: selected.voice,
+        voice: gateway && !guide ? undefined : selected.voice,
         ...(guide && { realtimeVoice: guide }),
         ...(speed !== undefined ? { speed } : {}),
         instructions: nativeVoiceCallInstructions(this.deps.reference),

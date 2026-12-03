@@ -2119,7 +2119,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   voiceConversation: {
     realtimeCustomVoices: (route, id) => ipcRenderer.invoke('voice-conversation:realtime-custom-voices', route, id),
     cancelRealtimeCustomVoices: (id) => ipcRenderer.invoke('voice-conversation:cancel-realtime-custom-voices', id),
-    realtimeModels: () => ipcRenderer.invoke('voice-conversation:realtime-models'),
+    realtimeModels: (guideModelId?: string) => ipcRenderer.invoke('voice-conversation:realtime-models', guideModelId),
     setRealtimePreference: (botId, selection) => ipcRenderer.invoke('voice-conversation:set-realtime-preference', botId, selection),
     setRealtimeQuestion: (callId, pending) => ipcRenderer.invoke('voice-conversation:realtime-question', callId, pending),
     promoteTurn: (callId, inputId) => ipcRenderer.invoke("voice-conversation:promote-turn", callId, inputId),

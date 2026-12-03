@@ -1,4 +1,4 @@
-import type { RealtimeVoiceGuide } from '@cindy/model-providers';
+import type { RealtimeVoiceGuide } from '../../shared/realtimeVoice.js';
 
 export const REALTIME_GUIDE_OUTDATED = 'realtime_guide_outdated';
 export const REALTIME_GUIDE_SOCKET_CLOSED = 'realtime_guide_socket_closed';

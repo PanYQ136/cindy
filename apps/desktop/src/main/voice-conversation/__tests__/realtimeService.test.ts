@@ -5,7 +5,7 @@ import { VoiceConversationService } from '../service.js';
 import { hasVoiceConversationLease } from '../lease.js';
 import type { CompanionCallDialogue } from '../dialogue.js';
 import { BUNDLED_CATALOG, buildUserProvider, parseListModelsResponse } from '@cindy/model-providers';
-import { CINDY_REALTIME_MODEL_ID } from '../../../shared/realtimeVoice.js';
+import { createRealtimeVoiceGuides } from '../../model-access/realtimeVoiceGuides.js';
 import { realtimeModels, resolveRealtimeConnection, type RealtimeConnection } from '../realtimeModels.js';
 
 vi.mock('../../maker-host/outbound-fetch.desktop.js', () => ({
@@ -84,6 +84,7 @@ async function fixture(
       headers: {},
     }),
     refreshRealtimeGuides: vi.fn(async () => {}),
+    prepareRealtime: undefined as ((selection: { modelId: string }) => Promise<void>) | undefined,
     createProvider: vi.fn(async (): Promise<never> => {
       throw new Error('ASR must not start');
     }),
@@ -159,7 +160,7 @@ it.each([401, 503])('logs only bounded route details on an HTTP %i WebSocket ref
     ...f.selection,
     callId: 'a98d722a-c455-497e-b480-81ad5f514235',
     providerId: gateway ? 'xd' : privateId,
-    modelId: gateway ? CINDY_REALTIME_MODEL_ID : privateModel,
+    modelId: gateway ? 'cindy/realtime' : privateModel,
     agent: gateway ? undefined : f.selection.agent,
   };
   const privateProvider = buildUserProvider({
@@ -176,7 +177,12 @@ it.each([401, 503])('logs only bounded route details on an HTTP %i WebSocket ref
   f.deps.realtimeConnection = () => resolveRealtimeConnection({
     catalog: {
       ...BUNDLED_CATALOG,
-      providers: gateway ? BUNDLED_CATALOG.providers : [privateProvider],
+      providers: gateway ? BUNDLED_CATALOG.providers.map(provider => provider.id === 'xd' ? {
+        ...provider, audioModels: [{
+          id: selection.modelId, name: 'Directory voice', mode: 'realtime', availability: 'available' as const,
+          modalities: { input: ['text', 'audio'], output: ['text', 'audio'] },
+        }],
+      } : provider) : [privateProvider],
     },
     gatewayAllowed: gateway,
     disabled: () => false,
@@ -188,7 +194,7 @@ it.each([401, 503])('logs only bounded route details on an HTTP %i WebSocket ref
   expect(f.deps.log.warn).toHaveBeenCalledExactlyOnceWith('realtime session disconnected', {
     callId: selection.callId,
     provider: gateway ? 'xd' : 'custom',
-    requestedModel: gateway ? CINDY_REALTIME_MODEL_ID : 'custom',
+    requestedModel: 'custom',
     credentialSource: gateway ? 'gateway' : 'byok',
     protocol: 'openai-realtime',
     stage: 'websocket_handshake',
@@ -285,8 +291,10 @@ it('runs native call and preview for an agentless Cindy AI Gateway realtime sele
   expect(sessionUpdates).toHaveLength(2);
   expect(sessionUpdates[0].session.audio.input).toEqual({ turn_detection: null });
   expect(sessionUpdates[1].session.audio.input.transcription).toBeUndefined();
-  expect(sessionUpdates[0].session.audio.output.speed).toBe(1.1);
-  expect(sessionUpdates[1].session.audio.output.speed).toBe(1.1);
+  for (const update of sessionUpdates) {
+    expect(update.session.audio.output).not.toHaveProperty('speed');
+    expect(update.session.audio.output).not.toHaveProperty('voice');
+  }
   await f.service.end(1, 'gw-call');
   expect(hasVoiceConversationLease()).toBe(false);
 });
@@ -1033,15 +1041,15 @@ const guidedVoice = {
 
 // Loopback integration: use the validated account directory and the real binding
 // resolver for an ID unknown to the client. Revoking the entry must block a new dial.
-it('dials a new gateway model using only its account guide', async () => {
+it.each([200, 404])('dials a listed gateway model with guide status %i', async (status) => {
   const f = await fixture('openai-realtime');
   const id = 'cindy/realtime-x';
   const response = parseListModelsResponse({
     schemaVersion: 5, accountTier: 'not_applicable',
     models: [{
       id, name: 'Directory voice', mode: 'realtime', agents: [], currency: 'USD',
-      availability: 'available', realtimeVoice: guidedVoice,
-      modalities: { input: ['audio'], output: ['audio'] },
+      availability: 'available',
+      modalities: { input: ['text', 'audio'], output: ['text', 'audio'] },
     }],
   });
   if (!response.ok) throw new Error(response.error);
@@ -1060,12 +1068,26 @@ it('dials a new gateway model using only its account guide', async () => {
   const selection = {
     ...f.selection, providerId: 'xd', agent: undefined, modelId: id, voice: 'old-voice', speed: 2,
   };
-  f.deps.realtimeConnection = () => resolveRealtimeConnection(catalogDeps(), selection);
+  const fetchGuide = vi.fn(async () => {
+    if (status === 404) throw new Error('Not Found');
+    return { modelId: id, guide: { schemaVersion: 1, kind: 'realtime_voice', realtimeVoice: guidedVoice } };
+  });
+  const guides = createRealtimeVoiceGuides(() => ({ owner: 'fixture', catalog: audioModels }), fetchGuide);
+  f.deps.prepareRealtime = async route => { await guides.load(route.modelId); };
+  f.deps.realtimeConnection = () => ({
+    ...resolveRealtimeConnection(catalogDeps(), selection), realtimeVoice: guides.peek(selection.modelId),
+  });
 
   expect(realtimeModels(catalogDeps()).map(model => model.id)).toEqual([id]);
   await expect(f.service.start(1, selection)).resolves.toEqual({ callId: selection.callId });
   expect(await path.promise).toBe('/v1/realtime?model=cindy%2Frealtime-x');
-  expect(f.received[0].session.audio.output).toMatchObject({ voice: guidedVoice.defaultVoiceId, speed: 2 });
+  const output = f.received[0].session.audio.output;
+  if (status === 200) expect(output).toMatchObject({ voice: guidedVoice.defaultVoiceId, speed: 2 });
+  else {
+    expect(output).not.toHaveProperty('voice');
+    expect(output).not.toHaveProperty('speed');
+  }
+  expect(fetchGuide).toHaveBeenCalledOnce();
 
   await f.service.end(1, selection.callId);
   audioModels = [];
@@ -1096,7 +1118,7 @@ it.each([
     };
   });
   const start = f.service.start(1, {
-    ...f.selection, providerId: 'xd', agent: undefined, modelId: 'cindy/realtime-beta', voice: 'Cherry', speed: 2,
+    ...f.selection, providerId: 'xd', agent: undefined, modelId: 'cindy/realtime', voice: 'Cherry', speed: 2,
   });
   if (repeated || close === 'on-resend') await expect(start).rejects.toThrow('realtime_guide_outdated');
   else await expect(start).resolves.toEqual({ callId: f.selection.callId });
@@ -1119,7 +1141,7 @@ it('retains the active socket and call ID during guide recovery', async () => {
   const f = await fixture('openai-realtime');
   const connection = f.deps.realtimeConnection();
   f.deps.realtimeConnection = () => ({ ...connection, realtimeVoice: { ...guidedVoice, speed: undefined } });
-  const selection = { ...f.selection, providerId: 'xd', agent: undefined, modelId: 'cindy/realtime-beta-pro' };
+  const selection = { ...f.selection, providerId: 'xd', agent: undefined, modelId: 'cindy/realtime-pro' };
   await f.service.start(1, selection);
   const terminal = Promise.withResolvers<void>();
   f.deps.emit.mockImplementation((_sender, message) => {
@@ -1159,7 +1181,7 @@ it.each([false, true])('previews a refreshed native voice (rejected redial: %s)'
     voice = 'Serena';
   });
   const started = f.service.startPreview(1, {
-    ...f.selection, providerId: 'xd', agent: undefined, modelId: 'cindy/realtime-beta-pro',
+    ...f.selection, providerId: 'xd', agent: undefined, modelId: 'cindy/realtime-pro',
     previewId: 'guided-preview', text: 'Preview', voice: 'Cherry', speed: 1.2,
   });
   if (redialRejected) {

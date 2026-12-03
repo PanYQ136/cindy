@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { CompanionCallDialogue } from './dialogue.js';
-import { applyRealtimeVoiceGuide, normalizeRealtimeVoiceSelection } from '../../shared/realtimeVoice.js';
+import { applyRealtimeVoiceGuide, normalizeRealtimeVoiceSelection, type RealtimeVoiceSelection } from '../../shared/realtimeVoice.js';
 import { loadSpeechVoices } from './voices.js';
 import { realtimeCustomVoiceConnection, realtimeModels, resolveRealtimeConnection } from './realtimeModels.js';
 import { updateRealtimeVoicePreference } from './preferences.js';
@@ -12,7 +12,7 @@ import {
   normalizeSpeechModelSelection,
   type VoiceConversationPreference,
 } from '../../shared/voiceConversation.js';
-import { getActiveCatalog } from '../maker-host/active-catalog.js';
+import { getActiveCatalog, getXdGatewayModels } from '../maker-host/active-catalog.js';
 import { readCachedGenericOAuthAccessToken, readGenericOAuthAccessToken } from '../maker-host/generic-oauth.desktop.js';
 import { getModelVisibilityOverride, waitForModelVisibilityMirror } from '../maker-host/model-visibility-mirror.js';
 import { getProviderSecretStore, readCustomProviderKey } from '../secrets/providerSecretStore.js';
@@ -44,6 +44,10 @@ import type { VoiceInputSettings } from '../../shared/voiceInputData.js';
 import { getResolvedMainLocale } from '../i18n.desktop.js';
 import { createLogger } from '../logger.js';
 import { classifyVoiceExit } from './semanticExit.js';
+
+import { createRealtimeVoiceGuides } from '../model-access/realtimeVoiceGuides.js';
+import { getClientEndpoint } from '../clientEndpointsService.js';
+import { serverApiFetch } from '../serverApiClient.desktop.js';
 
 const log = createLogger('voice-conversation');
 
@@ -158,6 +162,33 @@ export function registerVoiceConversationIpc(deps: {
       }),
     };
   };
+  const guides = createRealtimeVoiceGuides(
+    () => isAppSessionBoundaryPending() ? undefined
+      : { owner: activeOwnerScopeKey(), catalog: getXdGatewayModels() },
+    (path, signal) => serverApiFetch<unknown>(path, {
+      baseUrl: () => getClientEndpoint('modelAccessApiBaseUrl'),
+      timeoutMs: 5_000,
+      cache: 'no-store',
+      expectedErrors: [{ status: 404 }],
+      redactErrorDetails: true,
+      logLabel: '/api/model-access/invocation-guide',
+      signal,
+      skipAutoRefresh: true,
+      skipSessionInvalidation: true,
+    }),
+  );
+  const listRealtimeModels = () => realtimeModels(catalogDeps()).map(model => {
+    const guide = model.providerId === 'xd' ? guides.peek(model.id) : undefined;
+    return guide ? { ...model, realtimeVoice: guide, systemVoices: guide.voices } : model;
+  });
+  const prepareRealtime = async (selection: RealtimeVoiceSelection) => {
+    resolveRealtimeConnection(catalogDeps(), selection);
+    if (selection.providerId !== 'xd') return;
+    const owner = activeOwnerScopeKey();
+    await guides.load(selection.modelId);
+    if (owner !== activeOwnerScopeKey()) throw new Error('changing_account');
+    resolveRealtimeConnection(catalogDeps(), selection);
+  };
   const assertCompanion = async (botId: string, sessionId: string) => {
     const bot = await getBotRemoteResourceSource(botId);
     if (bot.hiddenAt !== null || bot.canonicalSessionId !== sessionId)
@@ -186,8 +217,19 @@ export function registerVoiceConversationIpc(deps: {
         getLocale: () => locale || getResolvedMainLocale(),
         getVoiceInputSettings: () => deps.getSettings(),
       }),
-    realtimeConnection: selection => resolveRealtimeConnection(catalogDeps(), selection),
-    refreshRealtimeGuides: async () => (await import('../model-access/index.js')).refreshXdGatewayModels(),
+    realtimeConnection: selection => {
+      const connection = resolveRealtimeConnection(catalogDeps(), selection);
+      return selection.providerId === 'xd'
+        ? { ...connection, realtimeVoice: guides.peek(selection.modelId) }
+        : connection;
+    },
+    prepareRealtime,
+    refreshRealtimeGuides: async (selection) => {
+      const owner = activeOwnerScopeKey();
+      await (await import('../model-access/index.js')).refreshXdGatewayModels();
+      if (owner !== activeOwnerScopeKey()) throw new Error('changing_account');
+      await prepareRealtime(selection);
+    },
     ...deps,
     log,
     owner: () => (isAppSessionBoundaryPending() ? 'changing-account' : activeOwnerScopeKey()),
@@ -218,7 +260,8 @@ export function registerVoiceConversationIpc(deps: {
     readPreference: (botId) => companionVoicePreference(deps.getSettings(), botId),
     writeRealtimePreference: (botId, selection) =>
       preferenceBot(botId, (verifiedBotId) => {
-        const guide = selection && resolveRealtimeConnection(catalogDeps(), selection).realtimeVoice;
+        if (selection) resolveRealtimeConnection(catalogDeps(), selection);
+        const guide = selection?.providerId === 'xd' ? guides.peek(selection.modelId) : undefined;
         const next = selection && applyRealtimeVoiceGuide(selection, guide ?? undefined);
         return companionVoicePreference(
           deps.updateSettings(
@@ -228,7 +271,8 @@ export function registerVoiceConversationIpc(deps: {
         );
       }),
     waitForCatalogReady: () => waitForModelVisibilityMirror(),
-    realtimeModels: () => realtimeModels(catalogDeps()),
+    realtimeModels: listRealtimeModels,
+    prepareRealtime,
     log,
   });
   remoteVoiceBridge = remoteBridge;
@@ -275,9 +319,15 @@ export function registerVoiceConversationIpc(deps: {
     await waitForModelVisibilityMirror();
     return service.models();
   });
-  handle('realtime-models', async () => {
+  handle('realtime-models', async (_event, rawModelId) => {
     await waitForModelVisibilityMirror();
-    return realtimeModels(catalogDeps());
+    if (rawModelId === undefined) return listRealtimeModels();
+    const modelId = boundedString(rawModelId, 'modelId', 256);
+    const owner = activeOwnerScopeKey();
+    if (listRealtimeModels().some(model => model.providerId === 'xd' && model.id === modelId))
+      await guides.load(modelId);
+    if (owner !== activeOwnerScopeKey()) throw new Error('changing_account');
+    return listRealtimeModels();
   });
   handle('realtime-custom-voices', async (event, raw, requestId) => {
     const id = boundedString(requestId, 'requestId', 64);
@@ -365,7 +415,8 @@ export function registerVoiceConversationIpc(deps: {
   handle('set-realtime-preference', (_event, raw, value) => preferenceBot(raw, botId => {
     const selection = value === null ? null : normalizeRealtimeVoiceSelection(value);
     if (selection === undefined) throwIpcError('INVALID_PARAMS', 'Invalid realtime selection');
-    const guide = selection && resolveRealtimeConnection(catalogDeps(), selection).realtimeVoice;
+    if (selection) resolveRealtimeConnection(catalogDeps(), selection);
+    const guide = selection?.providerId === 'xd' ? guides.peek(selection.modelId) : undefined;
     const next = selection && applyRealtimeVoiceGuide(selection, guide ?? undefined);
     return companionVoicePreference(deps.updateSettings(
       updateRealtimeVoicePreference(deps.getSettings(), botId, next),

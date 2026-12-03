@@ -3,7 +3,7 @@ import { RealtimeVoicePreview } from './realtimePreview.js';
 import { RealtimeVoiceSession, type RealtimeDisconnectInfo } from './realtimeSession.js';
 import { realtimeConnectionIdentity, type RealtimeConnection } from './realtimeModels.js';
 import { REALTIME_GUIDE_SOCKET_CLOSED, RealtimeGuideOutdatedError } from './realtimeGuideUpdate.js';
-import type { RealtimeVoiceGuide } from '@cindy/model-providers';
+import type { RealtimeVoiceGuide } from '../../shared/realtimeVoice.js';
 import type {
   RealtimeProtocol,
   RealtimeVoiceSelection,
@@ -117,7 +117,8 @@ export class VoiceConversationService {
         locale?: string,
       ): CompanionCallDialogue;
       realtimeConnection?(selection: RealtimeVoiceSelection): RealtimeConnection;
-      refreshRealtimeGuides?(): Promise<void>;
+      prepareRealtime?(selection: RealtimeVoiceSelection): Promise<void>;
+      refreshRealtimeGuides?(selection: RealtimeVoiceSelection): Promise<void>;
       realtimeReconnectDelaysMs?: readonly number[];
       subtitleReconnectDelaysMs?: readonly number[];
       createProvider(): Promise<AsrProvider>;
@@ -173,7 +174,7 @@ export class VoiceConversationService {
       return new RealtimeVoicePreview(binding, selection.modelId, () => {
         assertCurrent();
         if (realtimeConnectionIdentity(resolve(selection)) !== identity) throw new Error('connection_changed');
-      }, refreshGuide);
+      }, refreshGuide, selection.providerId === 'xd');
     }
     if (!this.models().some((model) => voiceModelKey(model) === voiceModelKey(selection)))
       throw new Error('model_unavailable');
@@ -224,7 +225,7 @@ export class VoiceConversationService {
           const connection = this.deps.realtimeConnection?.(selection);
           if (guideRefresh || !connection) throw new RealtimeGuideOutdatedError();
           guideTransport = realtimeConnectionIdentity(connection);
-          guideRefresh = this.deps.refreshRealtimeGuides!().then(resolvePreviewGuide);
+          guideRefresh = this.deps.refreshRealtimeGuides!(selection).then(resolvePreviewGuide);
           return guideRefresh;
         }
       : undefined;
@@ -240,6 +241,11 @@ export class VoiceConversationService {
     preview.timer = setTimeout(() => this.stopPreview(sender, preview.id), 60_000);
     try {
       await this.deps.assertCompanion(selection.botId, selection.sessionId);
+      if (selection.mode === 'realtime' && this.deps.prepareRealtime) {
+        await this.deps.prepareRealtime(selection);
+        assertCurrent();
+        preview.speech = this.previewTransport(selection, assertCurrent, refreshGuide);
+      }
       const input = {
         requestId: preview.id,
         modelId: selection.modelId,
@@ -418,6 +424,7 @@ export class VoiceConversationService {
       callId: call.id,
       selection,
       connection: () => this.deps.realtimeConnection!(selection),
+      prepareConnection: this.deps.prepareRealtime ? () => this.deps.prepareRealtime!(selection) : undefined,
       refreshGuide: selection.providerId === 'xd' && this.deps.refreshRealtimeGuides
         ? () => this.refreshCallGuide(call, selection)
         : undefined,
@@ -512,7 +519,7 @@ export class VoiceConversationService {
   ): Promise<RealtimeVoiceGuide> {
     if (call.realtimeGuideRefresh || !this.deps.refreshRealtimeGuides || !this.isRealtimeStillOwned(call, selection))
       throw new RealtimeGuideOutdatedError();
-    call.realtimeGuideRefresh = this.deps.refreshRealtimeGuides().then(() => this.resolveCallGuide(call, selection));
+    call.realtimeGuideRefresh = this.deps.refreshRealtimeGuides(selection).then(() => this.resolveCallGuide(call, selection));
     return call.realtimeGuideRefresh;
   }
 

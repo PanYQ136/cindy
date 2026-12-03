@@ -1,11 +1,7 @@
-import type { AgentKind, RealtimeVoiceGuide } from '@cindy/model-providers';
+import type { AgentKind } from '@cindy/model-providers';
 import { GLM_REALTIME_FLASH } from './glmRealtimeDiscovery.js';
 import { alibabaSystemVoices } from './alibabaSpeechVoices.js';
 import { normalizeSpeechVoiceId, type SpeechVoice } from './voiceConversation.js';
-
-export const CINDY_REALTIME_MODEL_ID = 'cindy/realtime';
-export const CINDY_REALTIME_PRO_MODEL_ID = 'cindy/realtime-pro';
-export const CINDY_TRANSCRIPTION_MODEL_ID = 'cindy/transcription';
 
 export const COMPATIBLE_REALTIME_PROTOCOLS = ['openai-realtime', 'qwen-audio-realtime'] as const;
 const REALTIME_PROTOCOLS = [...COMPATIBLE_REALTIME_PROTOCOLS, 'glm-realtime'] as const;
@@ -43,8 +39,6 @@ export type RealtimeVoiceModel = {
   systemVoices?: SpeechVoice[];
   hasCustomVoiceCatalog?: boolean;
   realtimeVoice?: RealtimeVoiceGuide;
-  /** Presentation/defaulting for the two built-in routes when no guide is available. */
-  legacyGatewayTier?: 'standard' | 'pro';
 };
 export type RealtimePlaybackPosition = { itemId: string; playedMs: number };
 export type RealtimeVoiceEvent =
@@ -82,7 +76,7 @@ export function normalizeRealtimeVoiceSelection(
     v.mode !== 'realtime' ||
     !bounded(v.providerId) ||
     !bounded(v.modelId) ||
-    !voice ||
+    (!voice && !(gateway && v.voice === '')) ||
     !REALTIME_PROTOCOLS.includes(v.protocol!) ||
     (gateway
       ? v.agent !== undefined || v.protocol !== 'openai-realtime'
@@ -94,10 +88,18 @@ export function normalizeRealtimeVoiceSelection(
     providerId: v.providerId,
     ...(v.agent ? { agent: v.agent } : {}),
     modelId: v.modelId.trim(),
-    voice,
+    voice: voice ?? '',
     protocol: v.protocol!,
     ...(speed !== undefined ? { speed: gateway ? speed : Math.round(speed * 100) / 100 } : {}),
   };
+}
+
+export interface RealtimeVoiceGuide {
+  voices: { id: string; name: string; language?: string; gender?: string }[];
+  defaultVoiceId: string;
+  speed?: { min: number; max: number; default: number };
+  tools: { supported: boolean };
+  inputTranscription: { supported: boolean };
 }
 
 /** Apply only the selected model's own voice IDs/defaults. Never translate IDs. */
